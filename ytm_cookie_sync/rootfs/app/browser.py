@@ -191,36 +191,70 @@ class Browser:
     def login_active(self) -> bool:
         return bool(self.login_procs) and self.login_procs[-1].poll() is None
 
+    @staticmethod
+    def _x11_env() -> dict[str, str]:
+        return dict(os.environ, DISPLAY=LOGIN_DISPLAY, LANG="C.UTF-8", LC_ALL="C.UTF-8")
+
     def type_text(self, text: str, enter: bool = False) -> None:
-        """Type text into the active X11 VNC browser via xdotool stdin (never argv)."""
+        """Paste UTF-8 text atomically into the active X11 VNC browser via clipboard + Ctrl+V."""
         if not self.login_active():
             raise BrowserError("Sign-in mode is not active")
         if not isinstance(text, str) or not text:
             raise BrowserError("Text must be a non-empty string")
-        env = dict(os.environ, DISPLAY=LOGIN_DISPLAY)
+        env = self._x11_env()
         try:
             res = subprocess.run(
-                ["xdotool", "type", "--clearmodifiers", "--delay", "15", "--file", "-"],
+                ["xclip", "-display", LOGIN_DISPLAY, "-selection", "clipboard", "-in"],
                 input=text.encode("utf-8"),
                 env=env,
-                capture_output=True,
-                timeout=30,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
             )
             if res.returncode != 0:
-                raise BrowserError(f"xdotool type failed (exit {res.returncode})")
-            if enter:
-                kres = subprocess.run(
-                    ["xdotool", "key", "--clearmodifiers", "Return"],
+                raise BrowserError(f"xclip clipboard load failed (exit {res.returncode})")
+            try:
+                subprocess.run(
+                    ["xdotool", "search", "--onlyvisible", "--name", ".", "windowfocus"],
+                    env=env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                )
+                pres = subprocess.run(
+                    ["xdotool", "key", "--clearmodifiers", "ctrl+v"],
                     env=env,
                     capture_output=True,
                     timeout=15,
                 )
-                if kres.returncode != 0:
-                    raise BrowserError(f"xdotool key failed (exit {kres.returncode})")
+                if pres.returncode != 0:
+                    raise BrowserError(f"xdotool paste failed (exit {pres.returncode})")
+                time.sleep(0.2)
+                if enter:
+                    kres = subprocess.run(
+                        ["xdotool", "key", "--clearmodifiers", "Return"],
+                        env=env,
+                        capture_output=True,
+                        timeout=15,
+                    )
+                    if kres.returncode != 0:
+                        raise BrowserError(f"xdotool key failed (exit {kres.returncode})")
+            finally:
+                try:
+                    subprocess.run(
+                        ["xclip", "-display", LOGIN_DISPLAY, "-selection", "clipboard", "-in"],
+                        input=b"",
+                        env=env,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                    )
+                except (OSError, subprocess.SubprocessError):
+                    pass
         except OSError as err:
-            raise BrowserError(f"xdotool failed: {err.__class__.__name__}") from err
+            raise BrowserError(f"clipboard paste failed: {err.__class__.__name__}") from err
         except subprocess.TimeoutExpired as err:
-            raise BrowserError("xdotool timed out") from err
+            raise BrowserError("clipboard paste timed out") from err
 
     def _acquire_display_lock(self) -> None:
         if not self.lock.acquire(timeout=120):
@@ -240,7 +274,7 @@ class Browser:
         try:
             _ensure_profile_dir(profile_dir)
             _remove_stale_locks(profile_dir)
-            env = dict(os.environ, DISPLAY=LOGIN_DISPLAY)
+            env = self._x11_env()
             xvfb = subprocess.Popen(
                 ["Xvfb", LOGIN_DISPLAY, "-screen", "0", "1280x900x24", "-nolisten", "tcp"],
                 stdout=subprocess.DEVNULL,
@@ -254,6 +288,7 @@ class Browser:
                         "x11vnc",
                         "-display",
                         LOGIN_DISPLAY,
+                        "-xkb",
                         "-localhost",
                         "-rfbport",
                         str(VNC_PORT),
@@ -409,7 +444,11 @@ class Browser:
         procs: list[subprocess.Popen] = []
         chrome: subprocess.Popen | None = None
         try:
-            procs, chrome = self._start_display_session(profile_dir, YTM_URL)
+            procs, chrome = self._start_display_session(
+                profile_dir,
+                YTM_URL,
+                extra_chrome_flags=("--window-position=0,0", "--window-size=1280,900"),
+            )
             log.info(
                 "Headless refresh started for profile %s (%ds)",
                 os.path.basename(profile_dir),

@@ -1,5 +1,5 @@
 name: "YTM Cookie Sync"
-version: "0.4.1"
+version: "0.4.2"
 slug: ytm_cookie_sync
 description: "Keeps isolated YouTube Music browser sessions and renews Music Assistant YouTube Music cookies across multiple accounts."
 url: "https://github.com/SalikLP/ytm-cookie-sync"

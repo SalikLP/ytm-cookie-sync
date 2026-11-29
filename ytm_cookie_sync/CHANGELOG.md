@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+- Switch the masked password/text paste helper from keystroke-by-keystroke `xdotool type` to atomic UTF-8 X11 clipboard paste (`xclip` + `Ctrl+V`), clearing the clipboard immediately afterward.
+- Enable `-xkb` on `x11vnc` and set `LANG=C.UTF-8` / `LC_ALL=C.UTF-8` so special symbols and international characters are preserved accurately.
+
 ## 0.4.1
 - Fix VNC sign-in lock deadlock (`Browser busy`) when Chromium inside the VNC window is closed directly: clean up orphaned `Xvfb`/`x11vnc` processes, release the display lock, and allow `Start sign-in` to re-open immediately.
 - Add `login_cancel` action (`POST /api/login_cancel`) and prevent premature `login_done` from marking healthy `unmanaged_ok` accounts as `login_required`.

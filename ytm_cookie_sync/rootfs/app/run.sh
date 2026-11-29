@@ -14,4 +14,6 @@ if ! su-exec chrome sh -c 'touch /data/profiles/.write_test && rm /data/profiles
   echo "ERROR: browser profiles directory /data/profiles is not writable for user chrome" >&2
 fi
 cp /app/index.html /usr/share/novnc/index.html
+export LANG=C.UTF-8
+export LC_ALL=C.UTF-8
 exec python3 -u /app/ytm_sync.py

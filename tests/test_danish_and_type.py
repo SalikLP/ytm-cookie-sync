@@ -230,10 +230,12 @@ class DanishAndTypeTests(unittest.TestCase):
             b.type_text("secret")
 
         runs: list[tuple[list[str], dict]] = []
+        fail_paste = [False]
 
         def fake_run(cmd, **kwargs):
             runs.append((cmd, kwargs))
-            return type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+            rc = 1 if (fail_paste[0] and cmd == ["xdotool", "key", "--clearmodifiers", "ctrl+v"]) else 0
+            return type("Completed", (), {"returncode": rc, "stdout": "", "stderr": ""})()
 
         with tempfile.TemporaryDirectory() as tmp:
             with (
@@ -249,23 +251,44 @@ class DanishAndTypeTests(unittest.TestCase):
                     self.assertEqual(
                         [cmd for cmd, _ in runs],
                         [
-                            ["xdotool", "type", "--clearmodifiers", "--delay", "15", "--file", "-"],
+                            ["xclip", "-display", ":99", "-selection", "clipboard", "-in"],
+                            ["xdotool", "search", "--onlyvisible", "--name", ".", "windowfocus"],
+                            ["xdotool", "key", "--clearmodifiers", "ctrl+v"],
                             ["xdotool", "key", "--clearmodifiers", "Return"],
+                            ["xclip", "-display", ":99", "-selection", "clipboard", "-in"],
                         ],
                     )
-                    type_cmd, type_kw = runs[0]
-                    self.assertFalse(any(secret in str(arg) for arg in type_cmd))
-                    self.assertEqual(type_kw["input"], secret.encode("utf-8"))
-                    self.assertEqual(type_kw["env"]["DISPLAY"], ":99")
-                    self.assertEqual(runs[1][1]["env"]["DISPLAY"], ":99")
+                    load_cmd, load_kw = runs[0]
+                    self.assertFalse(any(secret in str(arg) for arg in load_cmd))
+                    self.assertEqual(load_kw["input"], secret.encode("utf-8"))
+                    self.assertEqual(load_kw["stdout"], subprocess.DEVNULL)
+                    self.assertEqual(load_kw["stderr"], subprocess.DEVNULL)
+                    self.assertEqual(load_kw["env"]["DISPLAY"], ":99")
+                    self.assertEqual(load_kw["env"]["LANG"], "C.UTF-8")
+                    self.assertEqual(runs[-1][1]["input"], b"")
+                    self.assertEqual(runs[-1][1]["stdout"], subprocess.DEVNULL)
 
                     runs.clear()
                     b.type_text("no-enter", enter=False)
                     self.assertEqual(
                         [cmd for cmd, _ in runs],
-                        [["xdotool", "type", "--clearmodifiers", "--delay", "15", "--file", "-"]],
+                        [
+                            ["xclip", "-display", ":99", "-selection", "clipboard", "-in"],
+                            ["xdotool", "search", "--onlyvisible", "--name", ".", "windowfocus"],
+                            ["xdotool", "key", "--clearmodifiers", "ctrl+v"],
+                            ["xclip", "-display", ":99", "-selection", "clipboard", "-in"],
+                        ],
                     )
                     self.assertEqual(runs[0][1]["input"], b"no-enter")
+                    self.assertEqual(runs[-1][1]["input"], b"")
+
+                    # Even when xdotool paste fails, clipboard is wiped in finally
+                    runs.clear()
+                    fail_paste[0] = True
+                    with self.assertRaises(BrowserError):
+                        b.type_text("fail-still-wipes", enter=True)
+                    self.assertEqual(runs[-1][0], ["xclip", "-display", ":99", "-selection", "clipboard", "-in"])
+                    self.assertEqual(runs[-1][1]["input"], b"")
 
                     with self.assertRaises(BrowserError):
                         b.type_text("", enter=False)

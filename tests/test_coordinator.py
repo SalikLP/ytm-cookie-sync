@@ -243,6 +243,8 @@ class CoordinatorAndBrowserTests(unittest.TestCase):
                 b.stop_login(verify_http=False)
 
             chrome_cmd = next(p.cmd for p in spawned if "/usr/bin/chromium" in p.cmd)
+            vnc_cmd = next(p.cmd for p in spawned if p.cmd[0] == "x11vnc")
+            self.assertIn("-xkb", vnc_cmd)
             self.assertIn(f"--user-data-dir={p1}", chrome_cmd)
             self.assertIn("--password-store=basic", chrome_cmd)
             disabled = next(f for f in chrome_cmd if f.startswith("--disable-features="))

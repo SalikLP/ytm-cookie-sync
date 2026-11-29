@@ -13,6 +13,7 @@ RUN apk add --no-cache \
         x11vnc \
         novnc \
         xdotool \
+        xclip \
         su-exec \
     && adduser -D -h /home/chrome -s /sbin/nologin chrome
 
