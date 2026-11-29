@@ -26,7 +26,7 @@ backup_exclude:
 options:
   ma_url: "http://d5369777-music-assistant:8095"
   ma_token: ""
-  language: en
+  language: da
   notify_service: ""
   check_interval_minutes: 20
   deep_check_hours: 0
@@ -37,7 +37,7 @@ options:
 schema:
   ma_url: url
   ma_token: password
-  language: list(en|de)
+  language: list(da|en|de)
   notify_service: "str?"
   check_interval_minutes: "int(10,1440)"
   deep_check_hours: "int(0,168)"

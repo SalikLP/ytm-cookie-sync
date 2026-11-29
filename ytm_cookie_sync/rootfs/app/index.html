@@ -7,12 +7,14 @@
 <style>
   body{margin:0;font:14px/1.4 system-ui,sans-serif;background:#111;color:#ddd}
   header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;background:#1c1c1c}
-  select,button{border-radius:6px;padding:7px 12px;font-size:14px}
-  select{background:#2a2a2a;color:#fff;border:1px solid #444}
+  select,button,input{border-radius:6px;padding:7px 12px;font-size:14px}
+  select,input{background:#2a2a2a;color:#fff;border:1px solid #444}
   button{background:#2a6df4;color:#fff;border:0;cursor:pointer}
   button.sec{background:#444}
   #st{flex:1 1 280px;min-width:200px}
   #st b{color:#fff}
+  #typebar{display:none;flex-wrap:wrap;gap:6px;align-items:center;flex:1 1 320px}
+  #t_in{flex:1 1 160px;min-width:140px}
   #accts{display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px;background:#161616;border-bottom:1px solid #222}
   .pill{padding:3px 8px;border-radius:12px;font-size:12px;background:#262626;color:#ccc;cursor:pointer}
   .pill.ok,.pill.unmanaged_ok{background:#183a24;color:#7ee787}
@@ -21,7 +23,7 @@
   .pill.selected{outline:2px solid #2a6df4}
   details{padding:4px 10px;background:#161616}
   pre{white-space:pre-wrap;margin:4px 0;font-size:12px}
-  iframe{border:0;width:100%;height:calc(100vh - 96px);display:none;background:#000}
+  iframe{border:0;width:100%;height:calc(100vh - 120px);min-height:400px;display:none;background:#000}
 </style>
 </head>
 <body>
@@ -32,41 +34,91 @@
   <button id="b_done" class="sec" onclick="act('login_done')"></button>
   <button id="b_check" class="sec" onclick="act('check')"></button>
   <button id="b_refresh" class="sec" onclick="if(confirm(L.confirm))act('refresh', selectedAccount())"></button>
+  <div id="typebar">
+    <input id="t_in" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button id="b_eye" type="button" class="sec" onclick="toggleEye()"></button>
+    <button id="b_send" type="button" onclick="sendText(false)"></button>
+    <button id="b_send_enter" type="button" onclick="sendText(true)"></button>
+  </div>
 </header>
 <div id="accts"></div>
 <details><summary id="s_details"></summary><pre id="det"></pre></details>
 <iframe id="vnc" title="browser"></iframe>
 <script>
 const I18N = {
+  da: {login:'Start login', done:'Login færdigt', check:'Tjek nu', refresh:'Forny nu',
+       details:'Detaljer', active:'Aktivt login', test:'Testtilstand', noAccts:'Ingen konti fundet',
+       confirm:'Indlæs cookies for den valgte konto nu og send dem til Music Assistant?',
+       err:'Status ikke tilgængelig: ',
+       pastePh:'Indsæt adgangskode / tekst…', show:'Vis', hide:'Skjul',
+       send:'Send', sendEnter:'Send + Enter'},
   en: {login:'Start sign-in', done:'Sign-in finished', check:'Check now', refresh:'Renew now',
        details:'Details', active:'Active login', test:'Test mode', noAccts:'No accounts discovered',
        confirm:'Read cookies for the selected account now and send them to Music Assistant?',
-       err:'Status unavailable: '},
+       err:'Status unavailable: ',
+       pastePh:'Paste password / text…', show:'Show', hide:'Hide',
+       send:'Send', sendEnter:'Send + Enter'},
   de: {login:'Anmeldung starten', done:'Anmeldung abgeschlossen', check:'Jetzt prüfen', refresh:'Jetzt erneuern',
        details:'Details', active:'Aktive Anmeldung', test:'Testmodus', noAccts:'Keine Konten gefunden',
        confirm:'Cookies für das gewählte Konto jetzt übernehmen und an Music Assistant übertragen?',
-       err:'Status nicht abrufbar: '}
+       err:'Status nicht abrufbar: ',
+       pastePh:'Passwort / Text einfügen…', show:'Zeigen', hide:'Verbergen',
+       send:'Senden', sendEnter:'Senden + Enter'}
 };
-let L = I18N[(navigator.language || 'en').slice(0, 2)] || I18N.en;
+let L = I18N.da;
+const tIn = document.getElementById('t_in');
+const bEye = document.getElementById('b_eye');
+const typeBar = document.getElementById('typebar');
+function updateEyeLabel(){
+  bEye.textContent = tIn.type === 'password' ? L.show : L.hide;
+}
 function labels(){
   document.getElementById('b_login').textContent = L.login;
   document.getElementById('b_done').textContent = L.done;
   document.getElementById('b_check').textContent = L.check;
   document.getElementById('b_refresh').textContent = L.refresh;
   document.getElementById('s_details').textContent = L.details;
+  tIn.placeholder = L.pastePh;
+  document.getElementById('b_send').textContent = L.send;
+  document.getElementById('b_send_enter').textContent = L.sendEnter;
+  updateEyeLabel();
 }
 labels();
+function toggleEye(){
+  tIn.type = tIn.type === 'password' ? 'text' : 'password';
+  updateEyeLabel();
+}
 const base = location.pathname.replace(/[^/]*$/, '');
 const vnc = document.getElementById('vnc');
 const acctSel = document.getElementById('acct');
 let shown = false, autoStarted = false, userPicked = false;
 acctSel.addEventListener('change', () => { userPicked = true; });
+tIn.addEventListener('keydown', e => {
+  if (e.key === 'Enter'){
+    e.preventDefault();
+    sendText(true);
+  }
+});
 function selectedAccount(){ return acctSel.value || null; }
 async function act(a, instanceId){
   const opts = {method:'POST', headers:{'Content-Type':'application/json'}};
   if (instanceId) opts.body = JSON.stringify({instance_id: instanceId});
   await fetch(base + 'api/' + a, opts);
   setTimeout(load, 1500);
+}
+async function sendText(enter){
+  const text = tIn.value;
+  if (!text){ tIn.focus(); return; }
+  tIn.value = '';
+  try{
+    await fetch(base + 'api/type', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({text, enter: !!enter})
+    });
+  }catch(e){
+    document.getElementById('st').textContent = L.err + e;
+  }
 }
 function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function renderAccounts(accounts, activeId){
@@ -81,7 +133,8 @@ function renderAccounts(accounts, activeId){
   }
   let preferred = activeId || (userPicked && prev ? prev : null);
   if (!preferred || !accounts.some(a => a.instance_id === preferred)){
-    const broken = accounts.find(a => a.profile_state === 'login_required' || a.profile_state === 'error');
+    const broken = accounts.find(a => a.profile_state === 'login_required')
+      || accounts.find(a => a.profile_state === 'error');
     preferred = (broken || accounts[0]).instance_id;
   }
   for (const a of accounts){
@@ -102,15 +155,25 @@ async function load(){
   try{
     const s = await (await fetch(base + 'api/status', {cache:'no-store'})).json();
     if (s.language && I18N[s.language] && L !== I18N[s.language]) { L = I18N[s.language]; labels(); }
-    renderAccounts(s.accounts || [], s.active_login_instance);
+    const accounts = s.accounts || [];
+    const brokenAcct = accounts.find(a => a.profile_state === 'login_required');
+    if (brokenAcct && !s.login_active && !autoStarted){
+      autoStarted = true;
+      userPicked = false;
+      renderAccounts(accounts, brokenAcct.instance_id);
+      act('login', brokenAcct.instance_id);
+    } else {
+      renderAccounts(accounts, s.active_login_instance);
+    }
     document.getElementById('st').innerHTML =
       `<b>${esc(s.status)}</b> · ${esc(s.message)}<br><small>` +
       `${s.active_login_instance ? L.active + ': ' + esc(s.active_login_instance) + ' · ' : ''}` +
       `${s.dry_run ? '<b>' + L.test + '</b> · ' : ''}${esc(s.now)}</small>`;
     document.getElementById('det').textContent = JSON.stringify(s, null, 1);
-    if (s.status === 'login_required' && !s.login_active && !autoStarted){
-      autoStarted = true;
-      act('login', selectedAccount());
+    typeBar.style.display = s.login_active ? 'flex' : 'none';
+    if (!s.login_active){
+      tIn.value = '';
+      if (tIn.type !== 'password'){ tIn.type = 'password'; updateEyeLabel(); }
     }
     if (s.login_active && !shown){
       const p = (base + 'websockify').replace(/^\//, '');

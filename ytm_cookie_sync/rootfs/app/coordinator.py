@@ -238,7 +238,7 @@ class Coordinator:
         self.state = State(os.path.join(data_dir, "state.json"))
         self.commands: queue.Queue = queue.Queue()
 
-        self.language = opt.get("language", "en")
+        self.language = opt.get("language", "da")
         self.dry_run = bool(opt.get("dry_run", False))
         self.max_retries = int(opt.get("max_retries", 3))
         self.auto_finish_delay = AUTO_FINISH_DELAY
@@ -594,7 +594,7 @@ class Coordinator:
         if relogin and "@" in username:
             url = (
                 f"https://accounts.google.com/ServiceLogin?service=youtube&hl={self.language}&passive=true"
-                f"&continue={urllib.parse.quote(YTM_URL, safe='')}&Email={urllib.parse.quote(username)}"
+                f"&continue={urllib.parse.quote(YTM_URL, safe='')}&Email={urllib.parse.quote(username, safe='')}"
             )
         self.login_instance_id = target_id
         self.login_baseline = baseline_fp

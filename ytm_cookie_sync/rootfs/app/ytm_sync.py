@@ -48,8 +48,8 @@ class RedactFilter(logging.Filter):
             r"\1***",
         ),
         (re.compile(r"(?i)(bearer\s+)[\w\-.~+/=]+"), r"\1***"),
-        (re.compile(r'(?i)("?(?:token|cookie|authorization|text|password)"?\s*[:=]\s*")[^"]*(")'), r"\1***\2"),
-        (re.compile(r"(?i)('?(?:token|cookie|authorization|text|password)'?\s*[:=]\s*')[^']*(')"), r"\1***\2"),
+        (re.compile(r'(?i)("?(?:token|cookie|authorization|text|password)"?\s*[:=]\s*")((?:\\.|[^"\\])*)(")'), r"\1***\3"),
+        (re.compile(r"(?i)('?(?:token|cookie|authorization|text|password)'?\s*[:=]\s*')((?:\\.|[^'\\])*)(')"), r"\1***\3"),
         (re.compile(r"(?i)((?:token|cookie|authorization|text|password)\s*[:=]\s*)[^\s\"',}]+"), r"\1***"),
         (re.compile(r"eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]+"), "***JWT***"),
     ]
@@ -83,7 +83,7 @@ class Service:
         with open(options_file, encoding="utf-8") as fh:
             self.opt = json.load(fh)
         setup_logging(self.opt.get("log_level", "info"))
-        self.language = self.opt.get("language", "en")
+        self.language = self.opt.get("language", "da")
         self.t = Translator(self.language)
         self.ha = HomeAssistant(self.opt.get("notify_service", ""), self.t)
         self.ma = MusicAssistantClient(self.opt.get("ma_url", ""), self.opt.get("ma_token", ""))
