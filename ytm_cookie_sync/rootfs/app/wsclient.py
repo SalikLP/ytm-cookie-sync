@@ -1,4 +1,4 @@
-"""Minimaler Websocket-Client und -Brücke ohne Fremdbibliotheken (RFC 6455)."""
+"""Minimal stdlib RFC 6455 WebSocket client and frame bridge."""
 from __future__ import annotations
 
 import base64
@@ -9,7 +9,7 @@ import struct
 
 
 class WSClosed(Exception):
-    """Gegenstelle hat die Verbindung geschlossen."""
+    """Raised when the remote peer closes the WebSocket connection."""
 
 
 def _rx(sock: socket.socket, n: int) -> bytes:
@@ -17,12 +17,13 @@ def _rx(sock: socket.socket, n: int) -> bytes:
     while len(data) < n:
         chunk = sock.recv(n - len(data))
         if not chunk:
-            raise WSClosed("Verbindung geschlossen")
+            raise WSClosed("Connection closed")
         data += chunk
     return data
 
 
 def send_frame(sock: socket.socket, payload: bytes, opcode: int = 0x1, mask: bool = True) -> None:
+    """Send a single WebSocket frame."""
     head = bytearray([0x80 | opcode])
     n = len(payload)
     mbit = 0x80 if mask else 0
@@ -43,7 +44,7 @@ def send_frame(sock: socket.socket, payload: bytes, opcode: int = 0x1, mask: boo
 
 
 def recv_frame(sock: socket.socket) -> tuple[int, bytes]:
-    """Liest eine vollständige Nachricht (inkl. Fortsetzungsframes). Liefert (opcode, daten)."""
+    """Read a complete WebSocket message (handling continuation and ping/pong frames)."""
     message = b""
     first_opcode = None
     while True:
@@ -61,7 +62,7 @@ def recv_frame(sock: socket.socket) -> tuple[int, bytes]:
         if key:
             data = bytes(b ^ key[i % 4] for i, b in enumerate(data))
         if opcode == 0x8:
-            raise WSClosed("Close-Frame empfangen")
+            raise WSClosed("Received close frame")
         if opcode == 0x9:  # Ping -> Pong
             send_frame(sock, data, opcode=0xA, mask=not masked)
             continue
@@ -75,7 +76,7 @@ def recv_frame(sock: socket.socket) -> tuple[int, bytes]:
 
 
 class WSClient:
-    """Einfacher JSON-Websocket-Client (für Music Assistant und Chrome DevTools)."""
+    """Simple JSON WebSocket client for Music Assistant."""
 
     def __init__(self, host: str, port: int, path: str, timeout: float = 60) -> None:
         self.sock = socket.create_connection((host, port), timeout=timeout)
@@ -89,11 +90,11 @@ class WSClient:
         while b"\r\n\r\n" not in resp:
             chunk = self.sock.recv(1)
             if not chunk:
-                raise WSClosed("Handshake abgebrochen")
+                raise WSClosed("Handshake aborted")
             resp += chunk
         status = resp.split(b"\r\n", 1)[0]
         if b" 101 " not in status:
-            raise ConnectionError(f"Websocket-Handshake fehlgeschlagen: {status.decode(errors='replace')}")
+            raise ConnectionError(f"WebSocket handshake failed: {status.decode(errors='replace')}")
 
     def send_json(self, obj: dict) -> None:
         send_frame(self.sock, json.dumps(obj).encode())

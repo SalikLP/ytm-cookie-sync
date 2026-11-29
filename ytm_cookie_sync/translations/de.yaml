@@ -4,34 +4,28 @@ configuration:
     description: Interne Adresse des Music-Assistant-Servers (Standard passt zur offiziellen Music-Assistant-App).
   ma_token:
     name: Music-Assistant-Token
-    description: Langzeit-Zugriffstoken eines Music-Assistant-ADMIN-Benutzers (Music Assistant → Einstellungen → Profil → Langzeit-Zugriffstoken).
-  yt_username:
-    name: YouTube-Konto
-    description: E-Mail-Adresse des Google-Kontos (wird auf der Anmeldeseite vorausgefüllt und als Benutzername an Music Assistant übergeben).
+    description: Langzeit-Zugriffstoken eines Music-Assistant-ADMIN-Benutzers (mit oder ohne „Bearer “-Präfix).
   language:
     name: Sprache
-    description: Sprache der Statusmeldungen und Benachrichtigungen.
+    description: Sprache der Statusmeldungen und des Panels.
   notify_service:
     name: Benachrichtigungsdienst
-    description: Optional, z. B. notify.mobile_app_mein_handy – erhält eine Meldung, wenn eine neue Anmeldung nötig ist.
+    description: Optional, z. B. notify.mobile_app_mein_handy – leer lassen, wenn Home-Assistant-Automationen benachrichtigen.
   check_interval_minutes:
     name: Prüfintervall (Minuten)
-    description: Wie oft der Status des Music-Assistant-Providers geprüft wird (nur lokal, keine Anfragen an Google).
+    description: Wie oft der Status der Music-Assistant-Provider lokal geprüft wird (keine Anfragen an Google).
   deep_check_hours:
     name: Tiefenprüfung (Stunden)
-    description: Wie oft ein einzelner Seitenabruf prüft, ob die Cookies bei YouTube noch angemeldet sind. 0 = aus.
+    description: Optionales Intervall für eine HTML-Prüfung bei YouTube. 0 = aus (empfohlen).
+  headless_settle_seconds:
+    name: Wartezeit stille Erneuerung (Sekunden)
+    description: Wie lange Chromium im Hintergrund wartet, um rotierte Sitzungscookies zu erneuern.
   max_retries:
     name: Max. Wiederholungen
-    description: Fehlgeschlagene Erneuerungen bis zu einer Pause von 6 h mit Meldung.
-  auto_create_provider:
-    name: Provider automatisch anlegen
-    description: Den YouTube-Music-Provider in Music Assistant anlegen, falls keiner existiert.
+    description: Fehlgeschlagene Erneuerungen pro Konto bis zu einer Pause von 6 h.
   dry_run:
     name: Testmodus
     description: Alles prüfen, aber KEINE Cookies an Music Assistant übertragen.
-  ma_instance_id:
-    name: Provider-Instanz
-    description: Optional, nur bei mehreren YouTube-Music-Providern nötig.
   log_level:
     name: Protokollstufe
     description: Protokolle enthalten nie Cookie-Werte oder Tokens.

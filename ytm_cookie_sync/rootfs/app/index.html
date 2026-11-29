@@ -7,34 +7,44 @@
 <style>
   body{margin:0;font:14px/1.4 system-ui,sans-serif;background:#111;color:#ddd}
   header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;background:#1c1c1c}
-  button{background:#2a6df4;color:#fff;border:0;border-radius:6px;padding:7px 12px;font-size:14px;cursor:pointer}
+  select,button{border-radius:6px;padding:7px 12px;font-size:14px}
+  select{background:#2a2a2a;color:#fff;border:1px solid #444}
+  button{background:#2a6df4;color:#fff;border:0;cursor:pointer}
   button.sec{background:#444}
-  #st{flex:1 1 300px;min-width:200px}
+  #st{flex:1 1 280px;min-width:200px}
   #st b{color:#fff}
+  #accts{display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px;background:#161616;border-bottom:1px solid #222}
+  .pill{padding:3px 8px;border-radius:12px;font-size:12px;background:#262626;color:#ccc;cursor:pointer}
+  .pill.ok,.pill.unmanaged_ok{background:#183a24;color:#7ee787}
+  .pill.login_required,.pill.error{background:#4a1d1f;color:#ff8b8b}
+  .pill.refreshing,.pill.login_mode{background:#1d3557;color:#79c0ff}
+  .pill.selected{outline:2px solid #2a6df4}
   details{padding:4px 10px;background:#161616}
   pre{white-space:pre-wrap;margin:4px 0;font-size:12px}
-  iframe{border:0;width:100%;height:calc(100vh - 56px);display:none;background:#000}
+  iframe{border:0;width:100%;height:calc(100vh - 96px);display:none;background:#000}
 </style>
 </head>
 <body>
 <header>
   <div id="st">…</div>
-  <button id="b_login" onclick="act('login')"></button>
+  <select id="acct" aria-label="Account"></select>
+  <button id="b_login" onclick="act('login', selectedAccount())"></button>
   <button id="b_done" class="sec" onclick="act('login_done')"></button>
   <button id="b_check" class="sec" onclick="act('check')"></button>
-  <button id="b_refresh" class="sec" onclick="if(confirm(L.confirm))act('refresh')"></button>
+  <button id="b_refresh" class="sec" onclick="if(confirm(L.confirm))act('refresh', selectedAccount())"></button>
 </header>
+<div id="accts"></div>
 <details><summary id="s_details"></summary><pre id="det"></pre></details>
 <iframe id="vnc" title="browser"></iframe>
 <script>
 const I18N = {
   en: {login:'Start sign-in', done:'Sign-in finished', check:'Check now', refresh:'Renew now',
-       details:'Details', browser:'Browser', provider:'Provider', test:'Test mode',
-       confirm:'Read the cookies from the browser now and send them to Music Assistant?',
+       details:'Details', active:'Active login', test:'Test mode', noAccts:'No accounts discovered',
+       confirm:'Read cookies for the selected account now and send them to Music Assistant?',
        err:'Status unavailable: '},
   de: {login:'Anmeldung starten', done:'Anmeldung abgeschlossen', check:'Jetzt prüfen', refresh:'Jetzt erneuern',
-       details:'Details', browser:'Browser', provider:'Provider', test:'Testmodus',
-       confirm:'Cookies jetzt aus dem Browser übernehmen und an Music Assistant übertragen?',
+       details:'Details', active:'Aktive Anmeldung', test:'Testmodus', noAccts:'Keine Konten gefunden',
+       confirm:'Cookies für das gewählte Konto jetzt übernehmen und an Music Assistant übertragen?',
        err:'Status nicht abrufbar: '}
 };
 let L = I18N[(navigator.language || 'en').slice(0, 2)] || I18N.en;
@@ -46,22 +56,62 @@ function labels(){
   document.getElementById('s_details').textContent = L.details;
 }
 labels();
-// ingress base path (…/api/hassio_ingress/<token>/)
 const base = location.pathname.replace(/[^/]*$/, '');
 const vnc = document.getElementById('vnc');
-let shown = false, autoStarted = false;
-async function act(a){ await fetch(base + 'api/' + a, {method:'POST'}); setTimeout(load, 1500); }
+const acctSel = document.getElementById('acct');
+let shown = false, autoStarted = false, userPicked = false;
+acctSel.addEventListener('change', () => { userPicked = true; });
+function selectedAccount(){ return acctSel.value || null; }
+async function act(a, instanceId){
+  const opts = {method:'POST', headers:{'Content-Type':'application/json'}};
+  if (instanceId) opts.body = JSON.stringify({instance_id: instanceId});
+  await fetch(base + 'api/' + a, opts);
+  setTimeout(load, 1500);
+}
 function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function renderAccounts(accounts, activeId){
+  const prev = acctSel.value;
+  acctSel.innerHTML = '';
+  const pills = document.getElementById('accts');
+  pills.innerHTML = '';
+  if (!accounts || !accounts.length){
+    const opt = document.createElement('option');
+    opt.value = ''; opt.textContent = L.noAccts; acctSel.appendChild(opt);
+    return;
+  }
+  let preferred = activeId || (userPicked && prev ? prev : null);
+  if (!preferred || !accounts.some(a => a.instance_id === preferred)){
+    const broken = accounts.find(a => a.profile_state === 'login_required' || a.profile_state === 'error');
+    preferred = (broken || accounts[0]).instance_id;
+  }
+  for (const a of accounts){
+    const opt = document.createElement('option');
+    opt.value = a.instance_id;
+    opt.textContent = `${a.name} (${a.profile_state || 'unknown'})`;
+    acctSel.appendChild(opt);
+
+    const pill = document.createElement('span');
+    pill.className = 'pill ' + (a.profile_state || '') + (a.instance_id === preferred ? ' selected' : '');
+    pill.textContent = `${a.name}: ${a.profile_state || 'unknown'}`;
+    pill.onclick = () => { userPicked = true; acctSel.value = a.instance_id; renderAccounts(accounts, null); };
+    pills.appendChild(pill);
+  }
+  acctSel.value = preferred;
+}
 async function load(){
   try{
     const s = await (await fetch(base + 'api/status', {cache:'no-store'})).json();
     if (s.language && I18N[s.language] && L !== I18N[s.language]) { L = I18N[s.language]; labels(); }
+    renderAccounts(s.accounts || [], s.active_login_instance);
     document.getElementById('st').innerHTML =
-      `<b>${esc(s.status)}</b> · ${esc(s.message)}<br><small>${L.browser}: ${esc(s.browser_session)} · ` +
-      `${L.provider}: ${esc(s.provider_state ?? '–')}${s.dry_run ? ' · <b>' + L.test + '</b>' : ''} · ${esc(s.now)}</small>`;
+      `<b>${esc(s.status)}</b> · ${esc(s.message)}<br><small>` +
+      `${s.active_login_instance ? L.active + ': ' + esc(s.active_login_instance) + ' · ' : ''}` +
+      `${s.dry_run ? '<b>' + L.test + '</b> · ' : ''}${esc(s.now)}</small>`;
     document.getElementById('det').textContent = JSON.stringify(s, null, 1);
-    // sign-in required: start the browser automatically when the panel is opened (once per page load)
-    if (s.status === 'login_required' && !s.login_active && !autoStarted){ autoStarted = true; act('login'); }
+    if (s.status === 'login_required' && !s.login_active && !autoStarted){
+      autoStarted = true;
+      act('login', selectedAccount());
+    }
     if (s.login_active && !shown){
       const p = (base + 'websockify').replace(/^\//, '');
       vnc.src = base + 'vnc.html?autoconnect=1&resize=remote&reconnect=1&path=' + encodeURIComponent(p);
