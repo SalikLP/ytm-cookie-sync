@@ -172,7 +172,7 @@ class Browser:
         self.login_profile_dir: str | None = None
         self.login_started = 0.0
         self.ua = user_agent()
-        self.lang = "de-DE" if language == "de" else "en-US"
+        self.lang = {"da": "da-DK", "de": "de-DE", "en": "en-US"}.get(language, "da-DK")
 
     def _base_flags(self, profile_dir: str) -> list[str]:
         return [
@@ -189,6 +189,37 @@ class Browser:
 
     def login_active(self) -> bool:
         return bool(self.login_procs) and self.login_procs[-1].poll() is None
+
+    def type_text(self, text: str, enter: bool = False) -> None:
+        """Type text into the active X11 VNC browser via xdotool stdin (never argv)."""
+        if not self.login_active():
+            raise BrowserError("Sign-in mode is not active")
+        if not isinstance(text, str) or not text:
+            raise BrowserError("Text must be a non-empty string")
+        env = dict(os.environ, DISPLAY=LOGIN_DISPLAY)
+        try:
+            res = subprocess.run(
+                ["xdotool", "type", "--clearmodifiers", "--delay", "15", "--file", "-"],
+                input=text.encode("utf-8"),
+                env=env,
+                capture_output=True,
+                timeout=30,
+            )
+            if res.returncode != 0:
+                raise BrowserError(f"xdotool type failed (exit {res.returncode})")
+            if enter:
+                kres = subprocess.run(
+                    ["xdotool", "key", "--clearmodifiers", "Return"],
+                    env=env,
+                    capture_output=True,
+                    timeout=15,
+                )
+                if kres.returncode != 0:
+                    raise BrowserError(f"xdotool key failed (exit {kres.returncode})")
+        except OSError as err:
+            raise BrowserError(f"xdotool failed: {err.__class__.__name__}") from err
+        except subprocess.TimeoutExpired as err:
+            raise BrowserError("xdotool timed out") from err
 
     def start_login(self, profile_dir: str, url: str = YTM_URL) -> None:
         """Start Xvfb + x11vnc + non-CDP Chromium for interactive VNC sign-in."""

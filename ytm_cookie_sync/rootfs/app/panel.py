@@ -11,7 +11,7 @@ import threading
 import urllib.parse
 from typing import Any
 
-from browser import VNC_PORT
+from browser import BrowserError, VNC_PORT
 from wsclient import WSClosed, recv_frame, send_frame
 
 HTTP_PORT = 8099
@@ -99,7 +99,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         if not self._allowed():
             return
-        action = urllib.parse.urlparse(self.path).path.rsplit("/", 1)[-1]
+        path = urllib.parse.urlparse(self.path).path
+        if path.endswith("/api/type"):
+            return self._handle_type()
+        action = path.rsplit("/", 1)[-1]
         if action in VALID_ACTIONS:
             body = self._read_json_body()
             raw_id = body.get("instance_id")
@@ -107,6 +110,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.controller.commands.put((action, instance_id))
             return self._json({"ok": True, "queued": action, "instance_id": instance_id})
         self.send_error(404)
+
+    def _handle_type(self) -> None:
+        """Type masked text into the active VNC browser without logging the payload."""
+        if not self.controller.browser.login_active():
+            self.send_error(409, "Sign-in mode not active")
+            return
+        body = self._read_json_body()
+        text = body.get("text")
+        enter = body.get("enter", False)
+        if not isinstance(text, str) or not text or not isinstance(enter, bool):
+            self.send_error(400, "Invalid or empty text")
+            return
+        try:
+            self.controller.browser.type_text(text, enter=enter)
+        except BrowserError as err:
+            status = 409 if not self.controller.browser.login_active() else 500
+            self.send_error(status, str(err))
+            return
+        self._json({"ok": True})
 
     def _json(self, obj: dict[str, Any]):
         body = json.dumps(obj, ensure_ascii=False).encode()

@@ -1,0 +1,31 @@
+configuration:
+  ma_url:
+    name: Music Assistant-adresse
+    description: Intern adresse på Music Assistant-serveren (standarden passer til den officielle Music Assistant-app).
+  ma_token:
+    name: Music Assistant-token
+    description: Langtidsholdbart adgangstoken til en Music Assistant ADMIN-bruger (med eller uden "Bearer "-præfiks).
+  language:
+    name: Sprog
+    description: Sprog til statusmeldinger og panelet.
+  notify_service:
+    name: Notifikationstjeneste
+    description: Valgfri, f.eks. notify.mobile_app_min_telefon – lad den være tom, når Home Assistant-automatiseringer sender alarmer.
+  check_interval_minutes:
+    name: Kontrolinterval (minutter)
+    description: Hvor ofte status for Music Assistant-udbydere tjekkes lokalt (ingen forespørgsler til Google).
+  deep_check_hours:
+    name: Dyb kontrol (timer)
+    description: Valgfrit interval for HTML-kontrol mod YouTube. 0 = slået fra (anbefalet).
+  headless_settle_seconds:
+    name: Ventetid ved stille fornyelse (sekunder)
+    description: Hvor længe headless Chromium venter på YouTube Music for at forny roterede sessionscookies.
+  max_retries:
+    name: Maks. forsøg
+    description: Mislykkede fornyelser pr. konto før 6 timers pause.
+  dry_run:
+    name: Testtilstand
+    description: Tjek alt, men send IKKE cookies til Music Assistant.
+  log_level:
+    name: Logniveau
+    description: Logfiler indeholder aldrig cookie-værdier eller tokens.
