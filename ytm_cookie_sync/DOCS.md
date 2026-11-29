@@ -3,70 +3,48 @@
 *(Deutsch weiter unten)*
 
 ## How it works
-Music Assistant's YouTube Music provider authenticates with browser cookies. Google rotates cookies in open YouTube tabs, so a cookie copied from your everyday browser stops working once you keep using YouTube there. Music Assistant does not store rotated cookies itself.
+Music Assistant's YouTube Music provider authenticates with browser cookies. Google rotates short-lived cookies (`__Secure-*PSIDTS`), and Windows/Desktop Chrome sessions with Device Bound Session Credentials (DBSC) cannot be reused on Linux.
 
-This app keeps a **dedicated** browser session on your Home Assistant host that is used only for Music Assistant (the same idea as the "private window" method in the Music Assistant docs):
+This app (fork `SalikLP/ytm-cookie-sync`) manages isolated per-account Chromium sessions on your Home Assistant host for all enabled `ytmusic` providers in Music Assistant:
 
-1. You sign in once in the panel **YTM Login** (Chromium shown through noVNC, only reachable through Home Assistant ingress, admins only).
-2. The app reads the cookies **directly from the browser's cookie database**. The browser is never remote-controlled: in testing, YouTube deleted the session cookies when music.youtube.com was loaded in a DevTools-controlled browser.
-3. The cookies are handed to Music Assistant through the official setup-flow API (`config/providers/reconfigure` / `config/providers/setup` + `config/flows/submit`). Music Assistant runs its own premium check and restores the previous values on failure.
-4. Every `check_interval_minutes` the app asks Music Assistant whether the provider is healthy (local only). Every `deep_check_hours` one plain page request checks whether the cookies are still signed in at YouTube. After a Music Assistant restart a check runs after about 60 s.
-5. If the provider fails, the app re-reads the cookies and sends them again (limited retries: 5/15/45 min, then a 6 h pause and a notification).
-6. If Google has ended the session, the app reports **login_required** (sensor, persistent notification, optional phone notification). Open the **YTM Login** panel: the browser starts automatically with the Google sign-in page and your e-mail pre-filled. Sign in and confirm on your phone – the app detects the new cookies, finishes the sign-in by itself and sends them to Music Assistant.
-
-A fully unattended re-login after Google has ended the session is **not** possible and not attempted (no stored password, no 2FA/CAPTCHA circumvention).
+1. **Auto-discovery & isolation:** Discovers all configured `ytmusic` provider instances (and their stored usernames) directly from Music Assistant. Each `instance_id` gets its own profile under `/data/profiles/<instance_id>` with DBSC explicitly disabled (`EnableBoundSessionCredentials`, `DeviceBoundSessions`) and zero CDP remote control. Already-healthy MA accounts without a local profile stay `unmanaged_ok` and are never touched.
+2. **Silent Xvfb self-heal:** Every `check_interval_minutes` (default `20`) and ~60 s after a Music Assistant restart, the app checks MA provider health locally. When an account with a saved profile fails in MA (or when optional `deep_check_hours > 0` detects signed-out cookies), the app runs Chromium silently on `Xvfb :99` for `headless_settle_seconds` (default `20`), flushes SQLite via `SIGINT`, and pushes refreshed cookies through MA's `config/providers/reconfigure` flow (retries at 5/15/45 min up to `max_retries: 3`, then a 6 h pause).
+3. **Interactive VNC fallback & mobile paste bar:** If no profile exists or the master Google session is signed out, the account enters `login_required`. Opening **YTM Login** auto-selects the broken account, starts VNC sign-in with its Gmail pre-filled, provides a masked `xdotool` paste bar (`Send` / `Send + Enter`), and auto-finishes 45 s after new sign-in cookies stabilize.
+4. **Home Assistant integration:** Updates `sensor.ytm_cookie_sync` (aggregate status + `accounts` attribute list) and fires `ytmusic_status_refresh` immediately after `check` commands, self-heal attempts, and sign-in completion. `notify_service` is empty by default so Home Assistant automations handle notifications.
 
 ## Setup
-1. Install and start the **Music Assistant** and **YT Music PO Token Generator** apps.
-2. In Music Assistant: **Settings → Profile → Long-lived access tokens → Create** (as an **admin** user). The token of the Home Assistant integration is *not* sufficient.
-3. App configuration: `ma_token` = that token, `yt_username` = your Google e-mail address, `language`, optionally `notify_service` (e.g. `notify.mobile_app_my_phone`). Leave `dry_run: true` for the first run.
-4. Start the app, open **YTM Login**, press **Start sign-in**, accept the consent page, sign in until your avatar is shown, wait one minute, press **Sign-in finished**. The log shows `complete=True, YouTube check signed_in=True` if everything is fine.
-5. Set `dry_run: false` and restart. If no YouTube Music provider exists yet, press **Renew now** in the panel once (or set `auto_create_provider: true`).
+1. Install and start **Music Assistant** and **YT Music PO Token Generator**.
+2. In Music Assistant: **Settings → Profile → Long-lived access tokens → Create** (as an **admin** user). The token may include or omit a `"Bearer "` prefix.
+3. App configuration: set `ma_token`, adjust `language` (`da` default, `en`, or `de`), and optionally `notify_service`. Defaults are `check_interval_minutes: 20`, `deep_check_hours: 0` (off), `headless_settle_seconds: 20`, `max_retries: 3`, `dry_run: false`.
+4. Start the app and open **YTM Login**. Healthy MA accounts show `unmanaged_ok`; any broken account shows `login_required` and starts VNC sign-in automatically.
 
-**Tip:** Do not use YouTube in the app browser afterwards and do not sign out there – that would rotate or end the session used by Music Assistant.
-
-## Entities
-`sensor.ytm_cookie_sync` – state `ok`, `login_required`, `refreshing`, `error`, `ma_error`, `no_provider`, `provider_disabled`, `dry_run`, `login_mode`; attributes with timestamps and a short cookie fingerprint (never cookie values).
+## Entities & Events
+- `sensor.ytm_cookie_sync` – state `ok`, `refreshing`, `login_required`, `login_mode`, `error`, `ma_error`, `no_provider`, `dry_run`; attributes: `message`, `last_check`, `last_ok`, `active_login_instance`, and `accounts` (`instance_id`, `name`, `provider_state`, `profile_state`, `last_refresh`, `last_refresh_result`, `pushed_fingerprint`).
+- Event `ytmusic_status_refresh` – fired in Home Assistant immediately after `check` commands, self-heal runs, or `login_done`.
 
 ## Commands
-Panel buttons or the action `hassio.addon_stdin` with `input`: `login`, `login_done`, `check`, `refresh`.
+Panel buttons or `hassio.addon_stdin` (`input`): `check`, `refresh` (or `refresh <instance_id>`), `login` (or `login <instance_id>`), `login_done`.
 
 ## Security
-- No Google password is stored by the app. If you let Chromium's password manager save your password in the app browser, note that Chromium on Linux without a keyring stores it only weakly encrypted in the app's data folder (and thus in Home Assistant backups).
-- Cookie values, tokens and authorization headers are never written to the log.
-- The browser runs as a dedicated non-root user with `--no-sandbox` (the container has no user namespaces). VNC listens on localhost only; the web server only accepts the Home Assistant ingress proxy.
-- `/data` (profile, state) is part of Home Assistant backups – keep backups encrypted.
-
-## Known limitations
-- How long a session lasts depends on Google and is not predictable.
-- Phone notifications contain no deep link: the iOS companion app did not reliably open app/ingress pages from notifications.
+- No Google passwords are stored, and typed paste-bar input is piped via `xdotool` stdin (never logged or passed on argv).
+- Cookie values, tokens, JWTs, and authorization headers are redacted from logs.
+- Chromium runs as non-root user `chrome` without CDP; VNC binds to localhost only; ingress accepts only Home Assistant (`172.30.32.2` / `127.0.0.1`).
+- `/data/profiles/<instance_id>` holds live Google sessions – keep Home Assistant backups encrypted (caches are excluded from backups).
 
 ---
 
 # YTM Cookie Sync (Deutsch)
 
 ## Funktionsweise
-Der YouTube-Music-Provider von Music Assistant meldet sich mit Browser-Cookies an. Google rotiert Cookies in offenen YouTube-Tabs; ein aus dem Alltagsbrowser kopiertes Cookie wird ungültig, sobald man dort weiter YouTube nutzt. Music Assistant speichert rotierte Cookies nicht selbst.
+Dieser Fork (`SalikLP/ytm-cookie-sync`) verwaltet isolierte Chromium-Profile pro Music-Assistant-`ytmusic`-Instanz unter `/data/profiles/<instance_id>` ohne CDP-Fernsteuerung und mit deaktiviertem DBSC (`EnableBoundSessionCredentials`, `DeviceBoundSessions`):
 
-Die App hält eine **eigene** Browsersitzung auf dem Home-Assistant-Rechner, die nur Music Assistant nutzt (Prinzip „privates Fenster“ aus der Music-Assistant-Doku):
+1. **Auto-Erkennung:** Alle `ytmusic`-Provider (samt gespeichertem Benutzernamen) werden automatisch aus Music Assistant gelesen. Bereits funktionierende Konten ohne lokales Profil bleiben als `unmanaged_ok` unangetastet.
+2. **Stille Xvfb-Selbstheilung:** Alle `check_interval_minutes` (Standard `20`) sowie ~60 s nach einem MA-Neustart prüft die App lokal den Provider-Status. Bei Ausfall eines Kontos mit gespeichertem Profil (oder bei optionalem `deep_check_hours > 0`) startet Chromium für `headless_settle_seconds` (`20` s) still auf `Xvfb :99`, schreibt Cookies per `SIGINT` und überträgt sie über `config/providers/reconfigure` an MA (Wiederholungen nach 5/15/45 min bis `max_retries: 3`, danach 6 h Pause).
+3. **VNC-Anmeldung & Paste-Leiste:** Ist kein Profil vorhanden oder die Google-Sitzung abgemeldet, wechselt das Konto auf `login_required`. Im Panel **YTM Login** (Standard `da`, wählbar `en`/`de`) wird das Konto automatisch gewählt, VNC mit vorausgefüllter E-Mail gestartet, eine maskierte `xdotool`-Eingabeleiste bereitgestellt und nach 45 s automatisch abgeschlossen.
+4. **Home Assistant:** Aktualisiert `sensor.ytm_cookie_sync` (inkl. `accounts`-Attributliste) und sendet bei Prüfungen, Selbstheilung und abgeschlossenem Login sofort das Event `ytmusic_status_refresh`. `notify_service` ist standardmäßig leer.
 
-1. Einmalige Anmeldung im Panel **YTM Login** (Chromium über noVNC, nur über Home-Assistant-Ingress, nur Admins).
-2. Die Cookies werden **direkt aus der Cookie-Datenbank** des Browsers gelesen, der Browser wird nie ferngesteuert.
-3. Übergabe an Music Assistant über die offizielle Setup-Flow-Schnittstelle; Music Assistant prüft selbst (Premium) und stellt bei Fehlern den alten Stand wieder her.
-4. Alle `check_interval_minutes` Prüfung des Provider-Status (nur lokal), alle `deep_check_hours` ein einzelner Seitenabruf bei YouTube, nach einem Music-Assistant-Neustart nach ca. 60 s.
-5. Fällt der Provider aus, werden die Cookies neu gelesen und übertragen (begrenzte Wiederholungen 5/15/45 min, dann 6 h Pause und Meldung).
-6. Hat Google die Sitzung beendet, meldet die App **login_required** (Sensor, Hinweis, optional Handy). Panel **YTM Login** öffnen: Der Browser startet automatisch mit der Google-Anmeldung und vorausgefüllter E-Mail. Anmelden, auf dem Handy bestätigen – die App erkennt die neuen Cookies, schließt selbst ab und überträgt sie.
-
-Eine vollständig unbeaufsichtigte Neuanmeldung ist **nicht** möglich und wird nicht versucht (kein gespeichertes Passwort, keine Umgehung von 2FA/CAPTCHA).
-
-## Einrichtung
-1. Apps **Music Assistant** und **YT Music PO Token Generator** installieren und starten.
-2. In Music Assistant als **Admin**: **Einstellungen → Profil → Langzeit-Zugriffstoken → Erstellen**. Das Token der Home-Assistant-Integration reicht nicht.
-3. App-Konfiguration: `ma_token`, `yt_username` (Google-E-Mail), `language: de`, optional `notify_service`. Beim ersten Start `dry_run: true` lassen.
-4. App starten, **YTM Login** öffnen, **Anmeldung starten**, Einwilligung bestätigen, anmelden bis der Avatar erscheint, eine Minute warten, **Anmeldung abgeschlossen**. Im Protokoll sollte `complete=True, YouTube check signed_in=True` stehen.
-5. `dry_run: false` setzen und neu starten. Gibt es noch keinen YouTube-Music-Provider, im Panel einmal **Jetzt erneuern** drücken (oder `auto_create_provider: true`).
-
-**Hinweis:** Im App-Browser danach nicht YouTube nutzen und nicht abmelden.
+## Einrichtung & Befehle
+`ma_token` (Admin-Token, mit oder ohne `"Bearer "`) setzen; `dry_run` ist standardmäßig `false`, `deep_check_hours` `0` (aus). Befehle über `hassio.addon_stdin`: `check`, `refresh [instance_id]`, `login [instance_id]`, `login_done`.
 
 ## Sicherheit
-Kein Google-Passwort in der App. Speichert man das Passwort im Passwortmanager des App-Browsers, liegt es unter Linux ohne Schlüsselbund nur schwach verschlüsselt im Datenordner der App (und damit in HA-Sicherungen). Protokolle enthalten nie Cookie-Werte oder Tokens. Sicherungen verschlüsselt halten.
+Keine gespeicherten Google-Passwörter; Eingaben über `xdotool` laufen ausschließlich über stdin; Cookies/Tokens/Passwörter werden aus allen Logs gefiltert. Sicherungen verschlüsselt halten.
