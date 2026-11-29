@@ -349,7 +349,7 @@ class SelfHealTests(unittest.TestCase):
             )
             ha = FakeHA()
             coord = Coordinator(
-                opt={"language": "en", "dry_run": False, "max_retries": 4},
+                opt={"language": "en", "dry_run": False, "max_retries": 3},
                 ma=ma,
                 browser=browser,
                 ha=ha,
@@ -381,7 +381,7 @@ class SelfHealTests(unittest.TestCase):
             self.assertEqual(a1["retries"], 2)
             self.assertEqual(a1["next_attempt_ts"], now[0] + 15 * 60)
 
-            # Tick 4 at +15m (fail #3 -> 45m backoff)
+            # Tick 4 at +15m (fail #3 == max_retries -> 45m backoff)
             now[0] += 15 * 60
             del browser.headless_errors["ytmusic--acct1"]
             ma.push_error = MAError("transient ws drop")
@@ -390,7 +390,7 @@ class SelfHealTests(unittest.TestCase):
             self.assertEqual(a1["retries"], 3)
             self.assertEqual(a1["next_attempt_ts"], now[0] + 45 * 60)
 
-            # Tick 5 at +45m (fail #4 == max_retries -> 6h pause)
+            # Tick 5 at +45m (fail #4 > max_retries -> 6h pause)
             now[0] += 45 * 60
             coord.check()
             a1 = coord.state["accounts"]["ytmusic--acct1"]

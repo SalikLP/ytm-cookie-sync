@@ -3,6 +3,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 APP_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "ytm_cookie_sync", "rootfs", "app")
@@ -10,7 +11,7 @@ APP_DIR = os.path.abspath(
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
-import cookiedb  # noqa: E402
+import browser as browser_mod  # noqa: E402
 from browser import Browser, CookieExport, profile_dir_for  # noqa: E402
 from coordinator import Coordinator, State  # noqa: E402
 from ma_client import MAAccount  # noqa: E402
@@ -35,7 +36,8 @@ class FakeBrowser:
     def __init__(self):
         self.started_logins: list[tuple[str, str]] = []
         self.stopped_count = 0
-        self.exported_profiles: list[str] = []
+        self.exported_profiles: list[tuple[str, bool]] = []
+        self.headless_calls: list[tuple[str, int]] = []
         self._login_active = False
         self.login_started = 0.0
         self.peek_result = (False, "-")
@@ -48,6 +50,16 @@ class FakeBrowser:
             complete=True,
             fingerprint="a1b2c3d4e5",
         )
+        self.headless_export = CookieExport(
+            logged_in=False,
+            check_failed=False,
+            consent=False,
+            cookie="",
+            names=[],
+            complete=False,
+            fingerprint="-",
+        )
+        self.static_export = self.stop_export
 
     def login_active(self) -> bool:
         return self._login_active
@@ -62,12 +74,36 @@ class FakeBrowser:
         self.stopped_count += 1
         return self.stop_export
 
+    def refresh_headless(self, profile_dir: str, settle_seconds: int = 20) -> CookieExport:
+        self.headless_calls.append((profile_dir, settle_seconds))
+        return self.headless_export
+
     def export_static(self, profile_dir: str, verify_http: bool = False) -> CookieExport:
-        self.exported_profiles.append(profile_dir)
-        return self.stop_export
+        self.exported_profiles.append((profile_dir, verify_http))
+        return self.static_export
 
     def peek_signin(self, profile_dir: str) -> tuple[bool, str]:
         return self.peek_result
+
+
+class _FakeProc:
+    def __init__(self, cmd: list[str]) -> None:
+        self.cmd = cmd
+        self.pid = 4242
+        self._exited = False
+
+    def poll(self):
+        return 0 if self._exited else None
+
+    def send_signal(self, sig: int) -> None:
+        self._exited = True
+
+    def wait(self, timeout: float | None = None) -> int:
+        self._exited = True
+        return 0
+
+    def kill(self) -> None:
+        self._exited = True
 
 
 class FakeHA:
@@ -189,14 +225,120 @@ class CoordinatorAndBrowserTests(unittest.TestCase):
             self.assertNotEqual(p1, p2)
             self.assertTrue(os.path.dirname(p2) == tmp)
 
+            spawned: list[_FakeProc] = []
+
+            def fake_popen(cmd, **kwargs):
+                proc = _FakeProc(cmd)
+                spawned.append(proc)
+                return proc
+
             b = Browser("en")
-            flags = b._base_flags(p1)
-            self.assertIn(f"--user-data-dir={p1}", flags)
-            self.assertIn("--password-store=basic", flags)
-            disabled = next(f for f in flags if f.startswith("--disable-features="))
+            with (
+                patch.object(browser_mod, "chromium_bin", return_value="/usr/bin/chromium"),
+                patch.object(browser_mod.subprocess, "Popen", side_effect=fake_popen),
+                patch.object(browser_mod.time, "sleep"),
+            ):
+                b.start_login(p1)
+                self.assertTrue(b.login_active())
+                b.stop_login(verify_http=False)
+
+            chrome_cmd = next(p.cmd for p in spawned if "/usr/bin/chromium" in p.cmd)
+            self.assertIn(f"--user-data-dir={p1}", chrome_cmd)
+            self.assertIn("--password-store=basic", chrome_cmd)
+            disabled = next(f for f in chrome_cmd if f.startswith("--disable-features="))
             self.assertIn("EnableBoundSessionCredentials", disabled)
             self.assertIn("DeviceBoundSessions", disabled)
-            self.assertFalse(any("remote-debugging" in f for f in flags))
+            self.assertFalse(any("remote-debugging" in f for f in chrome_cmd))
+
+    def test_all_providers_disabled_reports_no_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            disabled_only = [
+                MAAccount("ytmusic--1", "YT 1", False, False, False, "disabled", None, "a@example.com"),
+                MAAccount("ytmusic--2", "YT 2", False, False, False, "disabled", None, "b@example.com"),
+            ]
+            ha = FakeHA()
+            coord = Coordinator(
+                opt={"language": "en", "dry_run": False},
+                ma=FakeMA(disabled_only),
+                browser=FakeBrowser(),
+                ha=ha,
+                t=Translator("en"),
+                data_dir=tmp,
+            )
+            coord.check()
+            self.assertEqual(coord.state["status"], "no_provider")
+            self.assertEqual(ha.sensors[-1]["status"], "no_provider")
+            self.assertEqual(coord.status_payload()["status"], "no_provider")
+
+    def test_deep_check_disabled_by_default_and_heals_when_enabled(self):
+        now = [1000.0]
+        with tempfile.TemporaryDirectory() as tmp:
+            prof_dir = profile_dir_for(os.path.join(tmp, "profiles"), "ytmusic--salik")
+            db_path = os.path.join(prof_dir, "Default", "Network", "Cookies")
+            os.makedirs(os.path.dirname(db_path), exist_ok=True)
+            with open(db_path, "wb") as fh:
+                fh.write(b"dummy")
+
+            healthy = [
+                MAAccount("ytmusic--salik", "Salik YT Music", True, True, True, "loaded", None, "salik@example.com"),
+            ]
+            ma = FakeMA(healthy)
+            browser = FakeBrowser()
+            ha = FakeHA()
+
+            # deep_check_hours=0 keeps HTTP static verification disabled
+            coord_off = Coordinator(
+                opt={"language": "en", "deep_check_hours": 0},
+                ma=ma,
+                browser=browser,
+                ha=ha,
+                t=Translator("en"),
+                data_dir=tmp,
+                clock=lambda: now[0],
+            )
+            coord_off.check()
+            now[0] += 48 * 3600
+            coord_off.check()
+            self.assertEqual(browser.exported_profiles, [])
+            self.assertEqual(browser.headless_calls, [])
+
+            # deep_check_hours=1 verifies static cookies once per hour and heals if logged_in=False
+            coord_on = Coordinator(
+                opt={"language": "en", "deep_check_hours": 1, "headless_settle_seconds": 15},
+                ma=ma,
+                browser=browser,
+                ha=ha,
+                t=Translator("en"),
+                data_dir=tmp,
+                clock=lambda: now[0],
+            )
+            coord_on.check()
+            self.assertEqual(browser.exported_profiles, [(prof_dir, True)])
+            self.assertEqual(browser.headless_calls, [])
+
+            # Within 1 hour, deep check does not run again
+            now[0] += 30 * 60
+            coord_on.check()
+            self.assertEqual(len(browser.exported_profiles), 1)
+
+            # After 1 hour, static check reports signed out -> triggers silent self-heal
+            now[0] += 31 * 60
+            browser.static_export = CookieExport(False, False, False, "PREF=1", ["PREF"], False, "-")
+            browser.headless_export = CookieExport(
+                logged_in=True,
+                check_failed=False,
+                consent=False,
+                cookie="__Secure-3PAPISID=new; SAPISID=new; LOGIN_INFO=new",
+                names=["LOGIN_INFO", "SAPISID", "__Secure-3PAPISID"],
+                complete=True,
+                fingerprint="healedfp01",
+            )
+            coord_on.check()
+            self.assertEqual(len(browser.exported_profiles), 2)
+            self.assertEqual(browser.headless_calls, [(prof_dir, 15)])
+            self.assertEqual(len(ma.pushed), 1)
+            self.assertEqual(coord_on.state["accounts"]["ytmusic--salik"]["profile_state"], "ok")
+            self.assertEqual(coord_on.state["status"], "ok")
 
     def test_dry_run_and_broken_existing_profile_stays_login_required(self):
         with tempfile.TemporaryDirectory() as tmp:

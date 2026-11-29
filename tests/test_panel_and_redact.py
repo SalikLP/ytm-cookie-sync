@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 APP_DIR = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "ytm_cookie_sync", "rootfs", "app")
@@ -14,6 +15,7 @@ APP_DIR = os.path.abspath(
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
+import coordinator as coordinator_mod  # noqa: E402
 from coordinator import HomeAssistant  # noqa: E402
 from panel import ThreadingServer, make_handler, parse_stdin_command  # noqa: E402
 from texts import Translator  # noqa: E402
@@ -110,15 +112,63 @@ class PanelAndRedactTests(unittest.TestCase):
                 server.server_close()
 
     def test_empty_notify_service_suppresses_persistent_notification(self):
-        ha = HomeAssistant("", Translator("en"))
-        ha.token = "fake-token"
-        calls = []
-        ha._call = lambda method, path, body=None: calls.append((method, path, body))
-        ha.notify("Title", "Message")
-        ha.dismiss()
-        self.assertEqual(calls, [])
-        ha.fire_status_refresh({"status": "ok"})
-        self.assertEqual(calls, [("POST", "events/ytmusic_status_refresh", {"status": "ok"})])
+        requests_made: list[tuple[str, str, str, dict]] = []
+
+        class _FakeResp:
+            def read(self) -> bytes:
+                return b"{}"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=15):
+            body = json.loads(req.data.decode("utf-8")) if req.data else {}
+            requests_made.append((req.get_method(), req.full_url, req.headers.get("Authorization", ""), body))
+            return _FakeResp()
+
+        with (
+            mock.patch.dict(os.environ, {"SUPERVISOR_TOKEN": "fake-token"}),
+            mock.patch.object(coordinator_mod.urllib.request, "urlopen", side_effect=fake_urlopen),
+        ):
+            ha = HomeAssistant("", Translator("en"))
+            ha.notify("Title", "Message")
+            ha.dismiss()
+            self.assertEqual(requests_made, [])
+
+            ha.fire_status_refresh({"status": "ok"})
+            ha.set_sensor({"status": "ok", "message": "Working", "accounts": []})
+
+        self.assertEqual(
+            requests_made,
+            [
+                (
+                    "POST",
+                    "http://supervisor/core/api/events/ytmusic_status_refresh",
+                    "Bearer fake-token",
+                    {"status": "ok"},
+                ),
+                (
+                    "POST",
+                    "http://supervisor/core/api/states/sensor.ytm_cookie_sync",
+                    "Bearer fake-token",
+                    {
+                        "state": "ok",
+                        "attributes": {
+                            "friendly_name": "YTM Cookie Sync",
+                            "icon": "mdi:check-circle",
+                            "message": "Working",
+                            "last_check": None,
+                            "last_ok": None,
+                            "active_login_instance": None,
+                            "accounts": [],
+                        },
+                    },
+                ),
+            ],
+        )
 
 
 if __name__ == "__main__":
