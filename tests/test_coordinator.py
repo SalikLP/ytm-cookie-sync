@@ -402,6 +402,99 @@ class CoordinatorAndBrowserTests(unittest.TestCase):
             self.assertEqual(coord.state["status"], "login_required")
             self.assertGreaterEqual(len(ha.events), 1)
 
+    def test_closed_chrome_in_vnc_reopens_without_lock_deadlock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = profile_dir_for(tmp, "ytmusic--KHyR24ng")
+            spawned: list[_FakeProc] = []
+
+            def fake_popen(cmd, **kwargs):
+                proc = _FakeProc(cmd)
+                spawned.append(proc)
+                return proc
+
+            b = Browser("da")
+            with (
+                patch.object(browser_mod, "chromium_bin", return_value="/usr/bin/chromium"),
+                patch.object(browser_mod.subprocess, "Popen", side_effect=fake_popen),
+                patch.object(browser_mod.time, "sleep"),
+            ):
+                b.start_login(p1)
+                self.assertTrue(b.login_active())
+                # Simulate user closing Chromium inside VNC while Xvfb & x11vnc remain alive
+                first_chrome = spawned[-1]
+                first_chrome._exited = True
+                self.assertFalse(b.login_active())
+
+                # Re-opening sign-in must clean up Xvfb/x11vnc, release the display lock, and start a fresh browser
+                b.start_login(p1)
+                self.assertTrue(b.login_active())
+                self.assertTrue(spawned[0]._exited)  # first Xvfb stopped
+                self.assertTrue(spawned[1]._exited)  # first x11vnc stopped
+                b.stop_login(verify_http=False)
+
+    def test_login_cancel_and_window_close_behavior(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            healthy_only = [
+                MAAccount("ytmusic--KHyR24ng", "Salik YT Music", True, True, True, "loaded", None, "salik@example.com"),
+                MAAccount("ytmusic--iiwuaW3H", "Minik YT Music", True, True, True, "loaded", None, "minik@example.com"),
+            ]
+            ma = FakeMA(healthy_only)
+            browser = FakeBrowser()
+            ha = FakeHA()
+            coord = Coordinator(
+                opt={"language": "da", "dry_run": False},
+                ma=ma,
+                browser=browser,
+                ha=ha,
+                t=Translator("da"),
+                data_dir=tmp,
+            )
+            coord.check()
+            self.assertEqual(coord.state["accounts"]["ytmusic--KHyR24ng"]["profile_state"], "unmanaged_ok")
+            payload = coord.status_payload()
+            self.assertEqual(payload["accounts"][0]["has_profile"], False)
+
+            # 1. Start sign-in, then explicit login_cancel keeps unmanaged_ok
+            coord.handle(("login", "ytmusic--KHyR24ng"))
+            self.assertEqual(coord.state["status"], "login_mode")
+            coord.handle(("login_cancel", None))
+            self.assertEqual(coord.state["status"], "ok")
+            self.assertEqual(coord.state["accounts"]["ytmusic--KHyR24ng"]["profile_state"], "unmanaged_ok")
+            self.assertIsNone(coord.state["active_login_instance"])
+
+            # 2. Premature login_done without cookies on healthy MA account does NOT mark login_required
+            browser.stop_export = CookieExport(False, False, False, "", [], False, "-")
+            coord.handle(("login", "ytmusic--KHyR24ng"))
+            coord.handle(("login_done", None))
+            self.assertEqual(coord.state["status"], "ok")
+            self.assertEqual(coord.state["accounts"]["ytmusic--KHyR24ng"]["profile_state"], "unmanaged_ok")
+
+            # 3. Direct browser close without new cookies cancels cleanly via tick_login
+            coord.handle(("login", "ytmusic--KHyR24ng"))
+            browser._login_active = False
+            browser.peek_result = (False, "-")
+            self.assertTrue(coord.tick_login())
+            self.assertEqual(coord.state["status"], "ok")
+            self.assertEqual(coord.state["accounts"]["ytmusic--KHyR24ng"]["profile_state"], "unmanaged_ok")
+
+            # 4. Direct browser close AFTER valid sign-in pushes cookies to MA -> ok
+            browser.stop_export = CookieExport(
+                True,
+                False,
+                False,
+                "__Secure-3PAPISID=x; SAPISID=y; LOGIN_INFO=z",
+                ["LOGIN_INFO", "SAPISID", "__Secure-3PAPISID"],
+                True,
+                "newfp999",
+            )
+            coord.handle(("login", "ytmusic--KHyR24ng"))
+            browser._login_active = False
+            browser.peek_result = (True, "newfp999")
+            self.assertTrue(coord.tick_login())
+            self.assertEqual(len(ma.pushed), 1)
+            self.assertEqual(coord.state["accounts"]["ytmusic--KHyR24ng"]["profile_state"], "ok")
+            self.assertEqual(coord.state["status"], "ok")
+
 
 if __name__ == "__main__":
     unittest.main()

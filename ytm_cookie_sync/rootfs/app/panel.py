@@ -18,7 +18,7 @@ HTTP_PORT = 8099
 INGRESS_PROXY_IP = "172.30.32.2"
 ALLOWED_CLIENT_IPS = (INGRESS_PROXY_IP, "127.0.0.1")
 NOVNC_DIR = "/usr/share/novnc"
-VALID_ACTIONS = ("login", "login_done", "refresh", "check")
+VALID_ACTIONS = ("login", "login_done", "login_cancel", "refresh", "check")
 
 
 def parse_stdin_command(line: str) -> tuple[str, str | None] | None:

@@ -102,6 +102,12 @@ class PanelAndRedactTests(unittest.TestCase):
                 r.read()
                 self.assertEqual(ctrl.commands.get(timeout=1), ("login_done", None))
 
+                conn.request("POST", "/api/login_cancel")
+                r = conn.getresponse()
+                self.assertEqual(r.status, 200)
+                r.read()
+                self.assertEqual(ctrl.commands.get(timeout=1), ("login_cancel", None))
+
                 conn.request("POST", "/api/nonexistent")
                 r = conn.getresponse()
                 self.assertEqual(r.status, 404)

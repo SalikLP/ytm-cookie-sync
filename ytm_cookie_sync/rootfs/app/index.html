@@ -5,113 +5,265 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YTM Login</title>
 <style>
-  body{margin:0;font:14px/1.4 system-ui,sans-serif;background:#111;color:#ddd}
-  header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;background:#1c1c1c}
-  select,button,input{border-radius:6px;padding:7px 12px;font-size:14px}
-  select,input{background:#2a2a2a;color:#fff;border:1px solid #444}
-  button{background:#2a6df4;color:#fff;border:0;cursor:pointer}
-  button.sec{background:#444}
-  #st{flex:1 1 280px;min-width:200px}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;font:14px/1.45 system-ui,-apple-system,sans-serif;background:#111;color:#e4e4e7}
+  body{display:flex;flex-direction:column}
+  button,input{border-radius:6px;padding:7px 12px;font-size:14px;font-family:inherit}
+  input{background:#242428;color:#fff;border:1px solid #3f3f46}
+  button{background:#2a6df4;color:#fff;border:0;cursor:pointer;font-weight:500}
+  button:hover{filter:brightness(1.1)}
+  button.sec{background:#33363d;color:#e4e4e7}
+  button.ok{background:#1f7a3e;color:#fff}
+  button.danger{background:transparent;color:#fca5a5;border:1px solid #7f1d1d}
+  header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:12px 14px;background:#18181b;border-bottom:1px solid #27272a}
+  .title{font-size:16px;font-weight:600;color:#fff}
+  #st{font-size:13px;color:#a1a1aa}
   #st b{color:#fff}
-  #typebar{display:none;flex-wrap:wrap;gap:6px;align-items:center;flex:1 1 320px}
-  #t_in{flex:1 1 160px;min-width:140px}
-  #accts{display:flex;flex-wrap:wrap;gap:6px;padding:6px 10px;background:#161616;border-bottom:1px solid #222}
-  .pill{padding:3px 8px;border-radius:12px;font-size:12px;background:#262626;color:#ccc;cursor:pointer}
-  .pill.ok,.pill.unmanaged_ok{background:#183a24;color:#7ee787}
-  .pill.login_required,.pill.error{background:#4a1d1f;color:#ff8b8b}
-  .pill.refreshing,.pill.login_mode{background:#1d3557;color:#79c0ff}
-  .pill.selected{outline:2px solid #2a6df4}
-  details{padding:4px 10px;background:#161616}
-  pre{white-space:pre-wrap;margin:4px 0;font-size:12px}
-  iframe{border:0;width:100%;height:calc(100vh - 120px);min-height:400px;display:none;background:#000}
+  #overview{padding:12px 14px;display:flex;flex-direction:column;gap:12px;overflow:auto}
+  #intro{margin:0;font-size:13px;color:#a1a1aa}
+  #accts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
+  .card{background:#18181b;border:1px solid #27272a;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:10px}
+  .card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+  .acct-name{font-weight:600;color:#fff;font-size:15px}
+  .acct-user{font-size:12px;color:#a1a1aa;word-break:break-all}
+  .badge{padding:3px 9px;border-radius:999px;font-size:12px;font-weight:500;white-space:nowrap}
+  .badge.ok,.badge.unmanaged_ok{background:#153421;color:#7ee787}
+  .badge.login_required,.badge.error{background:#471a1d;color:#fca5a5}
+  .badge.refreshing,.badge.login_mode{background:#172e4d;color:#93c5fd}
+  .badge.disabled{background:#27272a;color:#a1a1aa}
+  .card-note{font-size:12px;color:#a1a1aa;margin:0}
+  .card-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+  details{background:#18181b;border:1px solid #27272a;border-radius:8px;padding:6px 10px}
+  summary{cursor:pointer;font-size:13px;color:#a1a1aa}
+  pre{white-space:pre-wrap;margin:8px 0 2px;font-size:12px;color:#d4d4d8}
+  #login_bar{display:none;flex-direction:column;gap:8px;padding:10px 12px;background:#18181b;border-bottom:1px solid #27272a}
+  .login-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+  .login-who{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .login-who b{color:#fff}
+  .hint{font-size:12px;color:#a1a1aa}
+  .login-btns{display:flex;flex-wrap:wrap;gap:8px}
+  #typebar{display:none;flex-wrap:wrap;gap:6px;align-items:center}
+  #t_in{flex:1 1 200px;min-width:160px}
+  #type_err{color:#fca5a5;font-size:12px;display:none}
+  #starting_box{display:none;margin:14px;padding:14px;background:#18181b;border:1px solid #27272a;border-radius:10px;color:#d4d4d8}
+  #vnc{border:0;width:100%;flex:1 1 auto;min-height:360px;display:none;background:#000}
 </style>
 </head>
 <body>
-<header>
-  <div id="st">…</div>
-  <select id="acct" aria-label="Account"></select>
-  <button id="b_login" onclick="act('login', selectedAccount())"></button>
-  <button id="b_done" class="sec" onclick="act('login_done')"></button>
-  <button id="b_check" class="sec" onclick="act('check')"></button>
-  <button id="b_refresh" class="sec" onclick="if(confirm(L.confirm))act('refresh', selectedAccount())"></button>
+<header id="hdr">
+  <div>
+    <div class="title">YTM Cookie Sync</div>
+    <div id="st">…</div>
+  </div>
+  <button id="b_check" class="sec" type="button" onclick="act('check')"></button>
+</header>
+
+<section id="overview">
+  <p id="intro"></p>
+  <div id="accts"></div>
+  <details id="det_wrap"><summary id="s_details"></summary><pre id="det"></pre></details>
+</section>
+
+<div id="starting_box"></div>
+
+<section id="login_bar">
+  <div class="login-row">
+    <div class="login-who">
+      <span class="badge login_mode" id="b_live_badge"></span>
+      <b id="login_name"></b>
+      <span class="hint" id="login_hint"></span>
+    </div>
+    <div class="login-btns">
+      <button id="b_done" class="ok" type="button" onclick="act('login_done')"></button>
+      <button id="b_reload_vnc" class="sec" type="button" onclick="reloadVnc()"></button>
+      <button id="b_cancel" class="danger" type="button" onclick="act('login_cancel')"></button>
+    </div>
+  </div>
   <div id="typebar">
     <input id="t_in" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
     <button id="b_eye" type="button" class="sec" onclick="toggleEye()"></button>
     <button id="b_send" type="button" onclick="sendText(false)"></button>
     <button id="b_send_enter" type="button" onclick="sendText(true)"></button>
+    <span id="type_err"></span>
   </div>
-</header>
-<div id="accts"></div>
-<details><summary id="s_details"></summary><pre id="det"></pre></details>
+</section>
+
 <iframe id="vnc" title="browser"></iframe>
+
 <script>
 const I18N = {
-  da: {login:'Start login', done:'Login færdigt', check:'Tjek nu', refresh:'Forny nu',
-       details:'Detaljer', active:'Aktivt login', test:'Testtilstand', noAccts:'Ingen konti fundet',
-       confirm:'Indlæs cookies for den valgte konto nu og send dem til Music Assistant?',
-       err:'Status ikke tilgængelig: ',
-       typeErr:'Kunne ikke sende tekst',
-       pastePh:'Indsæt adgangskode / tekst…', show:'Vis', hide:'Skjul',
-       send:'Send', sendEnter:'Send + Enter'},
-  en: {login:'Start sign-in', done:'Sign-in finished', check:'Check now', refresh:'Renew now',
-       details:'Details', active:'Active login', test:'Test mode', noAccts:'No accounts discovered',
-       confirm:'Read cookies for the selected account now and send them to Music Assistant?',
-       err:'Status unavailable: ',
-       typeErr:'Could not send text',
-       pastePh:'Paste password / text…', show:'Show', hide:'Hide',
-       send:'Send', sendEnter:'Send + Enter'},
-  de: {login:'Anmeldung starten', done:'Anmeldung abgeschlossen', check:'Jetzt prüfen', refresh:'Jetzt erneuern',
-       details:'Details', active:'Aktive Anmeldung', test:'Testmodus', noAccts:'Keine Konten gefunden',
-       confirm:'Cookies für das gewählte Konto jetzt übernehmen und an Music Assistant übertragen?',
-       err:'Status nicht abrufbar: ',
-       typeErr:'Text konnte nicht gesendet werden',
-       pastePh:'Passwort / Text einfügen…', show:'Zeigen', hide:'Verbergen',
-       send:'Senden', sendEnter:'Senden + Enter'}
+  da: {
+    check:'Tjek status', details:'Tekniske detaljer', test:'Testtilstand', noAccts:'Ingen YouTube Music-konti fundet i Music Assistant.',
+    intro:'Konti med automatisk synk fornyes lydløst i baggrunden ved udløb. Konti med manuel cookie røres ikke, medmindre du tilknytter et browser-login her.',
+    startLogin:'Log ind nu', linkLogin:'Tilknyt browser-login', relogin:'Log ind igen', refresh:'Forny cookies nu', retry:'Prøv igen',
+    confirm:'Forny cookies for den valgte konto i baggrunden og send dem til Music Assistant?',
+    starting:'Starter browser til {name}… (ca. 2 sek.)',
+    activeBadge:'Aktivt login', autoFinishHint:'Afslutter automatisk 45 sek. efter login',
+    done:'Gem & afslut', reloadVnc:'Genindlæs visning', cancel:'Annuller',
+    pastePh:'Klik i feltet i browseren, indsæt kodeord her…', show:'Vis', hide:'Skjul',
+    send:'Send', sendEnter:'Send + Enter',
+    err:'Status ikke tilgængelig: ', typeErr:'Kunne ikke sende tekst',
+    states:{
+      login_required:'Mangler login', ok:'Automatisk synk aktiv', unmanaged_ok:'Virker i MA (manuel cookie)',
+      refreshing:'Fornyer i baggrunden…', error:'Midlertidig fejl', disabled:'Deaktiveret i MA',
+      login_mode:'Logintilstand', unknown:'Ukendt'
+    },
+    notes:{
+      unmanaged_ok:'Bruger sin eksisterende cookie i Music Assistant. Tilknyt her for at aktivere automatisk fornyelse.',
+      login_required:'Kræver interaktivt login i appens browser.',
+      ok:'Browserprofil gemt – fornyes automatisk ved behov.'
+    }
+  },
+  en: {
+    check:'Check status', details:'Technical details', test:'Test mode', noAccts:'No YouTube Music accounts found in Music Assistant.',
+    intro:'Accounts with auto-sync refresh silently in the background if cookies expire. Unmanaged accounts stay untouched unless you link a browser sign-in here.',
+    startLogin:'Start sign-in', linkLogin:'Link browser sign-in', relogin:'Sign in again', refresh:'Renew now', retry:'Retry now',
+    confirm:'Refresh cookies for the selected account in the background and send them to Music Assistant?',
+    starting:'Starting browser for {name}… (~2s)',
+    activeBadge:'Active sign-in', autoFinishHint:'Auto-finishes 45s after sign-in',
+    done:'Save & finish', reloadVnc:'Reload view', cancel:'Cancel',
+    pastePh:'Click password field below, paste password here…', show:'Show', hide:'Hide',
+    send:'Send', sendEnter:'Send + Enter',
+    err:'Status unavailable: ', typeErr:'Could not send text',
+    states:{
+      login_required:'Sign-in required', ok:'Auto-sync active', unmanaged_ok:'Working in MA (not linked yet)',
+      refreshing:'Refreshing silently…', error:'Temporary error', disabled:'Disabled in MA',
+      login_mode:'Sign-in mode', unknown:'Unknown'
+    },
+    notes:{
+      unmanaged_ok:'Using its existing cookie in Music Assistant. Link a browser sign-in here to enable automatic renewal.',
+      login_required:'Interactive browser sign-in is required.',
+      ok:'Browser profile saved – renewed automatically when needed.'
+    }
+  },
+  de: {
+    check:'Status prüfen', details:'Technische Details', test:'Testmodus', noAccts:'Keine YouTube-Music-Konten in Music Assistant gefunden.',
+    intro:'Konten mit Auto-Sync erneuern Cookies still im Hintergrund. Noch nicht verknüpfte Konten bleiben unberührt, bis du dich hier einmal anmeldest.',
+    startLogin:'Jetzt anmelden', linkLogin:'Browser-Login verknüpfen', relogin:'Erneut anmelden', refresh:'Jetzt erneuern', retry:'Erneut versuchen',
+    confirm:'Cookies für dieses Konto im Hintergrund erneuern und an Music Assistant senden?',
+    starting:'Browser für {name} wird gestartet… (ca. 2 Sek.)',
+    activeBadge:'Aktive Anmeldung', autoFinishHint:'Beendet automatisch 45 Sek. nach Anmeldung',
+    done:'Speichern & beenden', reloadVnc:'Ansicht neu laden', cancel:'Abbrechen',
+    pastePh:'Im Browserfeld klicken, Passwort hier einfügen…', show:'Zeigen', hide:'Verbergen',
+    send:'Senden', sendEnter:'Senden + Enter',
+    err:'Status nicht abrufbar: ', typeErr:'Text konnte nicht gesendet werden',
+    states:{
+      login_required:'Anmeldung nötig', ok:'Auto-Sync aktiv', unmanaged_ok:'Läuft in MA (noch nicht verknüpft)',
+      refreshing:'Erneuert im Hintergrund…', error:'Vorübergehender Fehler', disabled:'In MA deaktiviert',
+      login_mode:'Anmeldemodus', unknown:'Unbekannt'
+    },
+    notes:{
+      unmanaged_ok:'Nutzt bestehendes Cookie in Music Assistant. Hier verknüpfen, um automatische Erneuerung zu aktivieren.',
+      login_required:'Interaktive Anmeldung im App-Browser erforderlich.',
+      ok:'Browserprofil gespeichert – wird bei Bedarf automatisch erneuert.'
+    }
+  }
 };
+
 let L = I18N.da;
+const hdr = document.getElementById('hdr');
+const overview = document.getElementById('overview');
+const loginBar = document.getElementById('login_bar');
+const typeBar = document.getElementById('typebar');
+const typeErr = document.getElementById('type_err');
+const startingBox = document.getElementById('starting_box');
 const tIn = document.getElementById('t_in');
 const bEye = document.getElementById('b_eye');
-const typeBar = document.getElementById('typebar');
-function updateEyeLabel(){
-  bEye.textContent = tIn.type === 'password' ? L.show : L.hide;
-}
+const vnc = document.getElementById('vnc');
+
+let shown = false;
+let shownInstance = null;
+let autoStarted = false;
+let startingId = null;
+let startingUntil = 0;
+let fastPollTimer = null;
+let lastAccounts = [];
+
+function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function updateEyeLabel(){ bEye.textContent = tIn.type === 'password' ? L.show : L.hide; }
 function labels(){
-  document.getElementById('b_login').textContent = L.login;
-  document.getElementById('b_done').textContent = L.done;
   document.getElementById('b_check').textContent = L.check;
-  document.getElementById('b_refresh').textContent = L.refresh;
+  document.getElementById('intro').textContent = L.intro;
   document.getElementById('s_details').textContent = L.details;
+  document.getElementById('b_live_badge').textContent = L.activeBadge;
+  document.getElementById('login_hint').textContent = L.autoFinishHint;
+  document.getElementById('b_done').textContent = L.done;
+  document.getElementById('b_reload_vnc').textContent = L.reloadVnc;
+  document.getElementById('b_cancel').textContent = L.cancel;
   tIn.placeholder = L.pastePh;
   document.getElementById('b_send').textContent = L.send;
   document.getElementById('b_send_enter').textContent = L.sendEnter;
   updateEyeLabel();
 }
 labels();
+
 function toggleEye(){
   tIn.type = tIn.type === 'password' ? 'text' : 'password';
   updateEyeLabel();
 }
+
 const base = location.pathname.replace(/[^/]*$/, '');
-const vnc = document.getElementById('vnc');
-const acctSel = document.getElementById('acct');
-let shown = false, autoStarted = false, userPicked = false;
-acctSel.addEventListener('change', () => { userPicked = true; });
+function vncUrl(){
+  const p = (base + 'websockify').replace(/^\//, '');
+  return base + 'vnc.html?autoconnect=1&resize=remote&reconnect=1&path=' + encodeURIComponent(p) + '&t=' + Date.now();
+}
+function reloadVnc(){
+  vnc.src = vncUrl();
+  vnc.style.display = 'block';
+  shown = true;
+}
+
 tIn.addEventListener('keydown', e => {
   if (e.key === 'Enter'){
     e.preventDefault();
     sendText(true);
   }
 });
-function selectedAccount(){ return acctSel.value || null; }
+
 async function act(a, instanceId){
   const opts = {method:'POST', headers:{'Content-Type':'application/json'}};
   if (instanceId) opts.body = JSON.stringify({instance_id: instanceId});
+  if (a === 'login_cancel' || a === 'login_done'){
+    startingId = null;
+    startingUntil = 0;
+  }
   await fetch(base + 'api/' + a, opts);
-  setTimeout(load, 1500);
+  setTimeout(load, 600);
 }
+
+function startLogin(instanceId){
+  startingId = instanceId;
+  startingUntil = Date.now() + 15000;
+  updateStartingBanner();
+  act('login', instanceId);
+  scheduleFastPoll();
+}
+
+function scheduleFastPoll(){
+  if (fastPollTimer) clearTimeout(fastPollTimer);
+  if (startingId && Date.now() < startingUntil){
+    fastPollTimer = setTimeout(async () => { await load(); scheduleFastPoll(); }, 700);
+  }
+}
+
+function accountName(instanceId){
+  const match = lastAccounts.find(a => a.instance_id === instanceId);
+  return match ? match.name : (instanceId || '');
+}
+
+function updateStartingBanner(){
+  if (startingId){
+    startingBox.textContent = L.starting.replace('{name}', accountName(startingId));
+    startingBox.style.display = 'block';
+    hdr.style.display = 'none';
+    overview.style.display = 'none';
+  }
+}
+
 async function sendText(enter){
   const text = tIn.value;
   if (!text){ tIn.focus(); return; }
+  typeErr.style.display = 'none';
   try{
     const resp = await fetch(base + 'api/type', {
       method: 'POST',
@@ -119,79 +271,159 @@ async function sendText(enter){
       body: JSON.stringify({text, enter: !!enter})
     });
     if (!resp.ok){
-      document.getElementById('st').textContent = `${L.typeErr} (HTTP ${resp.status})`;
+      const msg = `${L.typeErr} (HTTP ${resp.status})`;
+      typeErr.textContent = msg;
+      typeErr.style.display = 'inline';
+      document.getElementById('st').textContent = msg;
       return;
     }
     tIn.value = '';
   }catch(e){
+    typeErr.textContent = L.typeErr;
+    typeErr.style.display = 'inline';
     document.getElementById('st').textContent = L.typeErr;
   }
 }
-function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
-function renderAccounts(accounts, activeId){
-  const prev = acctSel.value;
-  acctSel.innerHTML = '';
-  const pills = document.getElementById('accts');
-  pills.innerHTML = '';
+
+function makeButton(label, cls, onClick){
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  if (cls) btn.className = cls;
+  btn.textContent = label;
+  btn.onclick = onClick;
+  return btn;
+}
+
+function renderAccounts(accounts){
+  const box = document.getElementById('accts');
+  box.innerHTML = '';
   if (!accounts || !accounts.length){
-    const opt = document.createElement('option');
-    opt.value = ''; opt.textContent = L.noAccts; acctSel.appendChild(opt);
+    const empty = document.createElement('p');
+    empty.className = 'card-note';
+    empty.textContent = L.noAccts;
+    box.appendChild(empty);
     return;
   }
-  let preferred = activeId || (userPicked && prev ? prev : null);
-  if (!preferred || !accounts.some(a => a.instance_id === preferred)){
-    const broken = accounts.find(a => a.profile_state === 'login_required')
-      || accounts.find(a => a.profile_state === 'error');
-    preferred = (broken || accounts[0]).instance_id;
-  }
   for (const a of accounts){
-    const opt = document.createElement('option');
-    opt.value = a.instance_id;
-    opt.textContent = `${a.name} (${a.profile_state || 'unknown'})`;
-    acctSel.appendChild(opt);
+    const ps = a.profile_state || 'unknown';
+    const card = document.createElement('div');
+    card.className = 'card';
 
-    const pill = document.createElement('span');
-    pill.className = 'pill ' + (a.profile_state || '') + (a.instance_id === preferred ? ' selected' : '');
-    pill.textContent = `${a.name}: ${a.profile_state || 'unknown'}`;
-    pill.onclick = () => { userPicked = true; acctSel.value = a.instance_id; renderAccounts(accounts, null); };
-    pills.appendChild(pill);
+    const top = document.createElement('div');
+    top.className = 'card-top';
+    const idWrap = document.createElement('div');
+    const nameEl = document.createElement('div');
+    nameEl.className = 'acct-name';
+    nameEl.textContent = a.name;
+    idWrap.appendChild(nameEl);
+    if (a.username){
+      const userEl = document.createElement('div');
+      userEl.className = 'acct-user';
+      userEl.textContent = a.username;
+      idWrap.appendChild(userEl);
+    }
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + ps;
+    badge.textContent = L.states[ps] || ps;
+    top.appendChild(idWrap);
+    top.appendChild(badge);
+    card.appendChild(top);
+
+    const noteText = ps === 'error'
+      ? (a.last_refresh_result || '')
+      : (L.notes[ps] || '');
+    if (noteText){
+      const note = document.createElement('p');
+      note.className = 'card-note';
+      note.textContent = noteText;
+      card.appendChild(note);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'card-actions';
+    if (ps === 'login_required'){
+      actions.appendChild(makeButton(L.startLogin, '', () => startLogin(a.instance_id)));
+    } else if (ps === 'unmanaged_ok'){
+      actions.appendChild(makeButton(L.linkLogin, 'sec', () => startLogin(a.instance_id)));
+    } else if (ps === 'ok'){
+      actions.appendChild(makeButton(L.relogin, 'sec', () => startLogin(a.instance_id)));
+      actions.appendChild(makeButton(L.refresh, 'sec', () => {
+        if (confirm(L.confirm)) act('refresh', a.instance_id);
+      }));
+    } else if (ps === 'error'){
+      actions.appendChild(makeButton(L.startLogin, '', () => startLogin(a.instance_id)));
+      actions.appendChild(makeButton(L.retry, 'sec', () => act('refresh', a.instance_id)));
+    }
+    if (actions.childNodes.length) card.appendChild(actions);
+    box.appendChild(card);
   }
-  acctSel.value = preferred;
 }
+
 async function load(){
   try{
     const s = await (await fetch(base + 'api/status', {cache:'no-store'})).json();
     if (s.language && I18N[s.language] && L !== I18N[s.language]) { L = I18N[s.language]; labels(); }
     const accounts = s.accounts || [];
-    const brokenAcct = accounts.find(a => a.profile_state === 'login_required');
-    if (brokenAcct && !s.login_active && !autoStarted){
-      autoStarted = true;
-      userPicked = false;
-      renderAccounts(accounts, brokenAcct.instance_id);
-      act('login', brokenAcct.instance_id);
-    } else {
-      renderAccounts(accounts, s.active_login_instance);
+    lastAccounts = accounts;
+
+    if (s.login_active){
+      startingId = null;
+      startingUntil = 0;
+    } else if (startingId && Date.now() >= startingUntil){
+      startingId = null;
+      startingUntil = 0;
     }
+
+    const brokenAcct = accounts.find(a => a.profile_state === 'login_required');
+    if (brokenAcct && !s.login_active && !autoStarted && !startingId){
+      autoStarted = true;
+      startLogin(brokenAcct.instance_id);
+    }
+
+    const statusLabel = L.states[s.status] || s.status;
     document.getElementById('st').innerHTML =
-      `<b>${esc(s.status)}</b> · ${esc(s.message)}<br><small>` +
-      `${s.active_login_instance ? L.active + ': ' + esc(s.active_login_instance) + ' · ' : ''}` +
-      `${s.dry_run ? '<b>' + L.test + '</b> · ' : ''}${esc(s.now)}</small>`;
+      `<b>${esc(statusLabel)}</b> · ${esc(s.message)}` +
+      `${s.dry_run ? ' · <b>' + L.test + '</b>' : ''} · ${esc(s.now)}`;
     document.getElementById('det').textContent = JSON.stringify(s, null, 1);
-    typeBar.style.display = s.login_active ? 'flex' : 'none';
-    if (!s.login_active){
+
+    if (s.login_active){
+      hdr.style.display = 'none';
+      overview.style.display = 'none';
+      startingBox.style.display = 'none';
+      loginBar.style.display = 'flex';
+      typeBar.style.display = 'flex';
+      document.getElementById('login_name').textContent = accountName(s.active_login_instance);
+      if (!shown || shownInstance !== s.active_login_instance){
+        shownInstance = s.active_login_instance;
+        reloadVnc();
+      }
+    } else {
+      loginBar.style.display = 'none';
+      typeBar.style.display = 'none';
+      typeErr.style.display = 'none';
       tIn.value = '';
       if (tIn.type !== 'password'){ tIn.type = 'password'; updateEyeLabel(); }
+      if (shown){
+        vnc.src = 'about:blank';
+        vnc.style.display = 'none';
+        shown = false;
+        shownInstance = null;
+      }
+      if (startingId){
+        updateStartingBanner();
+      } else {
+        startingBox.style.display = 'none';
+        hdr.style.display = 'flex';
+        overview.style.display = 'flex';
+        renderAccounts(accounts);
+      }
     }
-    if (s.login_active && !shown){
-      const p = (base + 'websockify').replace(/^\//, '');
-      vnc.src = base + 'vnc.html?autoconnect=1&resize=remote&reconnect=1&path=' + encodeURIComponent(p);
-      vnc.style.display = 'block'; shown = true;
-    } else if (!s.login_active && shown){
-      vnc.src = 'about:blank'; vnc.style.display = 'none'; shown = false;
-    }
-  }catch(e){ document.getElementById('st').textContent = L.err + e; }
+  }catch(e){
+    document.getElementById('st').textContent = L.err + e;
+  }
 }
-load(); setInterval(load, 5000);
+load();
+setInterval(load, 5000);
 </script>
 </body>
 </html>

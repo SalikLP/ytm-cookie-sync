@@ -267,6 +267,11 @@ class Coordinator:
             if include_panel_fields:
                 item["username"] = entry.get("username", "")
                 item["enabled"] = entry.get("enabled", True)
+                try:
+                    prof_dir = profile_dir_for(self.profiles_dir, entry["instance_id"])
+                    item["has_profile"] = cookiedb.profile_exists(prof_dir)
+                except BrowserError:
+                    item["has_profile"] = False
             out.append(item)
         return out
 
@@ -602,8 +607,6 @@ class Coordinator:
             log.warning("Cannot start sign-in: target account not found (%s)", instance_id)
             return
         if self.browser.login_active():
-            if self.login_instance_id == target_id:
-                return
             self.browser.stop_login(verify_http=False)
         entry = self.state["accounts"][target_id]
         prof_dir = profile_dir_for(self.profiles_dir, target_id)
@@ -633,6 +636,15 @@ class Coordinator:
             return
         self._publish()
 
+    def login_cancel(self) -> None:
+        """Close VNC browser without altering account state or pushing cookies."""
+        self.auto_finish = False
+        self.login_instance_id = None
+        self.login_ok_since = 0.0
+        self.state["active_login_instance"] = None
+        self.browser.stop_login(verify_http=False)
+        self.check(force_refresh=False, trigger_event=False)
+
     def login_done(self) -> None:
         """Stop VNC Chromium, export new cookies, push to MA, and notify HA immediately."""
         self.auto_finish = False
@@ -640,13 +652,16 @@ class Coordinator:
         self.login_instance_id = None
         self.login_ok_since = 0.0
         self.state["active_login_instance"] = None
-        exp = self.browser.stop_login(verify_http=True)
+        exp = self.browser.stop_login(verify_http=False)
 
         if not inst_id or inst_id not in self.state["accounts"]:
             self._publish()
             return
 
         entry = self.state["accounts"][inst_id]
+        if (not exp or not exp.complete) and entry.get("provider_state") == "ok":
+            self.check(force_refresh=False, trigger_event=True)
+            return
         prof_dir = profile_dir_for(self.profiles_dir, inst_id)
         entry["next_attempt_ts"] = 0
         ok = self._apply_cookie_export(
@@ -665,8 +680,18 @@ class Coordinator:
         self.ha.fire_status_refresh({"status": self.state["status"], "instance_id": inst_id})
 
     def tick_login(self) -> bool:
-        """Check active VNC login for 45s cookie stabilization or 30m timeout. Returns True if finished."""
+        """Check active VNC login for 45s cookie stabilization, window close, or 30m timeout."""
         if not self.browser.login_active():
+            if self.login_instance_id:
+                prof_dir = profile_dir_for(self.profiles_dir, self.login_instance_id)
+                complete, fp = self.browser.peek_signin(prof_dir)
+                if complete and fp != self.login_baseline:
+                    log.info("Browser window closed with new sign-in for %s – finishing", self.login_instance_id)
+                    self.login_done()
+                else:
+                    log.info("Browser window closed without new sign-in – cancelling sign-in mode")
+                    self.login_cancel()
+                return True
             return False
         now = self.clock()
         if self.auto_finish and self.login_instance_id:
@@ -707,6 +732,8 @@ class Coordinator:
             self.login(instance_id)
         elif action == "login_done":
             self.login_done()
+        elif action == "login_cancel":
+            self.login_cancel()
         elif action == "refresh":
             if instance_id and instance_id in self.state["accounts"]:
                 self.state["accounts"][instance_id]["next_attempt_ts"] = 0
@@ -714,4 +741,4 @@ class Coordinator:
         elif action == "check":
             self.check(force_refresh=False, trigger_event=True)
         else:
-            log.warning("Unknown command: %s (allowed: login, login_done, refresh, check)", action)
+            log.warning("Unknown command: %s (allowed: login, login_done, login_cancel, refresh, check)", action)

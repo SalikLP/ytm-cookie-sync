@@ -286,10 +286,28 @@ class Browser:
         if procs:
             _terminate_procs(list(reversed(procs)), chrome_proc)
 
+    def _cleanup_dead_login(self) -> str | None:
+        """Reap orphaned Xvfb/x11vnc processes and release lock if Chrome exited directly."""
+        if self.login_active():
+            return None
+        if not self.login_procs and not self._login_owns_lock:
+            return None
+        prof = self.login_profile_dir
+        if self.login_procs:
+            self._stop_display_session(self.login_procs, None)
+            self.login_procs = []
+        self.login_profile_dir = None
+        if self._login_owns_lock:
+            self._login_owns_lock = False
+            self.lock.release()
+        log.info("Cleaned up closed sign-in browser session")
+        return prof
+
     def start_login(self, profile_dir: str, url: str = YTM_URL) -> None:
         """Start Xvfb + x11vnc + non-CDP Chromium for interactive VNC sign-in."""
+        self._cleanup_dead_login()
         if self.login_active():
-            return
+            self.stop_login(verify_http=False)
         self._acquire_display_lock()
         self._login_owns_lock = True
         try:
@@ -384,6 +402,7 @@ class Browser:
 
     def refresh_headless(self, profile_dir: str, settle_seconds: int = 20) -> CookieExport:
         """Launch non-CDP Chromium silently on Xvfb :99, flush via SIGINT, and verify cookies."""
+        self._cleanup_dead_login()
         if self.login_active():
             raise BrowserError("Sign-in mode active – cannot run headless refresh")
         self._acquire_display_lock()
@@ -411,6 +430,7 @@ class Browser:
 
     def export_static(self, profile_dir: str, verify_http: bool = False) -> CookieExport:
         """Read YouTube cookies from profile_dir SQLite without launching Chromium."""
+        self._cleanup_dead_login()
         if self.login_active():
             raise BrowserError("Sign-in mode active – export only after sign-in finishes")
         self._acquire_display_lock()

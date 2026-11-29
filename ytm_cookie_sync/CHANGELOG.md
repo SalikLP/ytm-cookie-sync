@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+- Fix VNC sign-in lock deadlock (`Browser busy`) when Chromium inside the VNC window is closed directly: clean up orphaned `Xvfb`/`x11vnc` processes, release the display lock, and allow `Start sign-in` to re-open immediately.
+- Add `login_cancel` action (`POST /api/login_cancel`) and prevent premature `login_done` from marking healthy `unmanaged_ok` accounts as `login_required`.
+- Redesign the `YTM Login` panel into a clean two-mode UI: contextual per-account cards when idle, and a focused sign-in toolbar (`Save & finish`, `Reload view`, `Cancel`, and the masked paste bar) with full-height noVNC and fast startup feedback when active.
+
 ## 0.4.0
 - Multi-account auto-discovery: automatically discovers all `ytmusic` providers and stored usernames from Music Assistant (removed `yt_username`, `auto_create_provider`, and `ma_instance_id` options).
 - Isolated per-account Chromium profiles at `/data/profiles/<instance_id>` (cache directories excluded from HA backups) with Device Bound Session Credentials (DBSC) disabled (`EnableBoundSessionCredentials`, `DeviceBoundSessions`).
