@@ -405,7 +405,14 @@ class Coordinator:
             acct["last_browser_ts"] = 0
             log.warning("Account %s failed (%d/%d): %s (retry in %d min)", acct["name"], n, self.max_retries, msg, wait // 60)
 
-    def _push_export(self, acc: MAAccount, acct: dict[str, Any], prof_dir: str, exp: CookieExport) -> bool:
+    def _push_export(
+        self,
+        acc: MAAccount,
+        acct: dict[str, Any],
+        prof_dir: str,
+        exp: CookieExport,
+        verify_ma: bool = False,
+    ) -> bool:
         now = self.clock()
         acct["browser_checked"] = iso_now()
         acct["last_browser_ts"] = now
@@ -430,6 +437,18 @@ class Coordinator:
         if not ok:
             self._fail_account(acct, msg)
             return False
+        if verify_ma:
+            try:
+                verified = next(
+                    (a for a in self.ma.list_ytmusic_accounts() if a.instance_id == acc.instance_id),
+                    None,
+                )
+            except MAError as err:
+                self._fail_account(acct, str(err))
+                return False
+            if not verified or not verified.healthy:
+                self._fail_account(acct, self.t("push_verify_failed"))
+                return False
         log.info("Pushed cookies for %s (%s): %s", acc.name, acc.instance_id, msg)
         acct["pushed_fingerprint"] = exp.fingerprint
         acct["profile_db_mtime"] = cookiedb.db_mtime(prof_dir)
@@ -479,6 +498,7 @@ class Coordinator:
             if stale_id not in discovered_ids:
                 del self.state["accounts"][stale_id]
 
+        self_heal_ran = False
         for acc in accounts:
             acct = self._ensure_account_entry(acc)
             if not acc.enabled:
@@ -507,9 +527,10 @@ class Coordinator:
                     acct["profile_state"] = "unmanaged_ok"
                 continue
 
-            # Ticket 03 seam: if browser provides silent Xvfb self-heal, use it when broken or forced.
+            # Ticket 03: silent Xvfb self-heal when broken or manually forced.
             if hasattr(self.browser, "refresh_headless"):
-                self._self_heal_account(acc, acct, prof_dir, manual=force_refresh)
+                if self._self_heal_account(acc, acct, prof_dir, manual=(force_refresh and targeted)):
+                    self_heal_ran = True
                 continue
 
             if force_refresh and targeted:
@@ -539,18 +560,20 @@ class Coordinator:
         self._publish(notify_title=self.t("login_required_title") if new_login_req else None)
 
         agg_changed_to_notify = self.state["status"] in ("login_required", "ok") and self.state["status"] != prev_agg
-        if trigger_event or new_login_req or new_ok or agg_changed_to_notify:
+        if trigger_event or self_heal_ran or new_login_req or new_ok or agg_changed_to_notify:
             self.ha.fire_status_refresh({"status": self.state["status"]})
 
     def _self_heal_account(
         self, acc: MAAccount, acct: dict[str, Any], prof_dir: str, manual: bool = False
-    ) -> None:
-        """Seam for Ticket 03 silent Xvfb refresh_headless integration."""
+    ) -> bool:
+        """Attempt silent Xvfb refresh for a broken (or forced) account with a saved profile."""
+        if self.browser.login_active():
+            return False
         cur_mtime = cookiedb.db_mtime(prof_dir)
         if not manual and acct.get("profile_state") == "login_required" and acct.get("profile_db_mtime") == cur_mtime:
-            return
+            return False
         if not manual and self.clock() < float(acct.get("next_attempt_ts") or 0):
-            return
+            return False
         acct["profile_state"] = "refreshing"
         self._publish()
         settle = int(self.opt.get("headless_settle_seconds", 20))
@@ -558,8 +581,9 @@ class Coordinator:
             exp = self.browser.refresh_headless(prof_dir, settle_seconds=settle)
         except (BrowserError, OSError) as err:
             self._fail_account(acct, f"headless refresh failed: {err}")
-            return
-        self._push_export(acc, acct, prof_dir, exp)
+            return True
+        self._push_export(acc, acct, prof_dir, exp, verify_ma=True)
+        return True
 
     def _pick_login_target(self, instance_id: str | None) -> str | None:
         if not self.state["accounts"]:

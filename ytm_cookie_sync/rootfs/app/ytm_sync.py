@@ -19,6 +19,7 @@ import signal
 import sys
 import threading
 import time
+from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -79,10 +80,16 @@ def setup_logging(level: str) -> None:
 class Service:
     """Service runner wiring config, HTTP/VNC panel, stdin commands, and Coordinator."""
 
-    def __init__(self, options_file: str = OPTIONS_FILE, data_dir: str = "/data") -> None:
+    def __init__(
+        self,
+        options_file: str = OPTIONS_FILE,
+        data_dir: str = "/data",
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         with open(options_file, encoding="utf-8") as fh:
             self.opt = json.load(fh)
         setup_logging(self.opt.get("log_level", "info"))
+        self.clock = clock
         self.language = self.opt.get("language", "en")
         self.t = Translator(self.language)
         self.ha = HomeAssistant(self.opt.get("notify_service", ""), self.t)
@@ -95,11 +102,12 @@ class Service:
             ha=self.ha,
             t=self.t,
             data_dir=data_dir,
+            clock=self.clock,
         )
         self.interval = int(self.opt.get("check_interval_minutes", 20)) * 60
         self.ma_reachable: bool | None = None
         self.next_ma_poll = 0.0
-        self.next_sensor_check = time.time() + 60
+        self.next_sensor_check = self.clock() + 60
 
     def stdin_reader(self) -> None:
         for line in sys.stdin:
@@ -108,7 +116,7 @@ class Service:
                 self.coordinator.commands.put(parsed)
 
     def _background_tick(self, next_check: float) -> float:
-        now = time.time()
+        now = self.clock()
         if now >= self.next_ma_poll:
             self.next_ma_poll = now + MA_POLL
             up = self.ma.reachable()
@@ -126,6 +134,16 @@ class Service:
         self.coordinator.tick_login()
         return next_check
 
+    def step(self, cmd: Any, next_check: float) -> float:
+        """Process one service tick: MA/HA polls, queued command, or periodic check."""
+        next_check = self._background_tick(next_check)
+        if cmd:
+            self.coordinator.handle(cmd)
+        elif self.clock() >= next_check and not self.browser.login_active():
+            self.coordinator.check()
+            next_check = self.clock() + self.interval
+        return next_check
+
     def run(self) -> None:
         log.info(
             "YTM Cookie Sync starting – check interval %d min, deep check %s h, dry_run=%s, language=%s",
@@ -138,21 +156,16 @@ class Service:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         threading.Thread(target=self.stdin_reader, daemon=True).start()
         signal.signal(signal.SIGTERM, lambda *_: self.coordinator.commands.put(("__stop__", None)))
-        next_check = time.time() + 20
+        next_check = self.clock() + 20
         while True:
             try:
-                cmd = self.coordinator.commands.get(timeout=min(max(1, next_check - time.time()), MA_POLL))
+                cmd = self.coordinator.commands.get(timeout=min(max(1, next_check - self.clock()), MA_POLL))
             except queue.Empty:
                 cmd = None
             if isinstance(cmd, tuple) and cmd[0] == "__stop__":
                 break
             try:
-                next_check = self._background_tick(next_check)
-                if cmd:
-                    self.coordinator.handle(cmd)
-                elif time.time() >= next_check and not self.browser.login_active():
-                    self.coordinator.check()
-                    next_check = time.time() + self.interval
+                next_check = self.step(cmd, next_check)
             except Exception as err:  # the service must never die from a single error
                 log.exception("Unexpected error: %s", err)
                 self.coordinator.state["status"] = "error"
