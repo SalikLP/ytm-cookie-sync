@@ -4,34 +4,28 @@ configuration:
     description: Internal address of the Music Assistant server (default works for the official Music Assistant app).
   ma_token:
     name: Music Assistant token
-    description: Long-lived access token of a Music Assistant ADMIN user (Music Assistant → Settings → Profile → Long-lived access tokens).
-  yt_username:
-    name: YouTube account
-    description: E-mail address of the Google account (pre-filled on the sign-in page; also sent to Music Assistant as username).
+    description: Long-lived access token of a Music Assistant ADMIN user (with or without "Bearer " prefix).
   language:
     name: Language
-    description: Language of status messages and notifications.
+    description: Language of status messages and panel UI.
   notify_service:
     name: Notification service
-    description: Optional, e.g. notify.mobile_app_my_phone – receives a message when a new sign-in is needed.
+    description: Optional, e.g. notify.mobile_app_my_phone – leave empty when Home Assistant automations handle alerts.
   check_interval_minutes:
     name: Check interval (minutes)
-    description: How often the Music Assistant provider status is checked (local only, no Google requests).
+    description: How often Music Assistant provider status is checked locally (no Google requests).
   deep_check_hours:
     name: Deep check (hours)
-    description: How often one page request verifies that the cookies are still signed in at YouTube. 0 = off.
+    description: Optional background HTML check interval against YouTube. 0 = disabled (recommended).
+  headless_settle_seconds:
+    name: Silent refresh settle time (seconds)
+    description: How long headless Chromium waits on YouTube Music to refresh rotated session cookies.
   max_retries:
     name: Max. retries
-    description: Failed renewals before a 6 h pause and a notification.
-  auto_create_provider:
-    name: Create provider automatically
-    description: Create the YouTube Music provider in Music Assistant if none exists.
+    description: Failed renewals per account before a 6 h pause.
   dry_run:
     name: Test mode
     description: Check everything but do NOT send cookies to Music Assistant.
-  ma_instance_id:
-    name: Provider instance
-    description: Optional, only needed with more than one YouTube Music provider.
   log_level:
     name: Log level
     description: Logs never contain cookie values or tokens.
