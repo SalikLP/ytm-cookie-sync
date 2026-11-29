@@ -4,6 +4,9 @@ import json
 import logging
 import os
 import queue
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,12 +20,33 @@ ADDON_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "ytm_c
 if APP_DIR not in sys.path:
     sys.path.insert(0, APP_DIR)
 
+import browser as browser_mod  # noqa: E402
 from browser import Browser, BrowserError, CookieExport  # noqa: E402
 from coordinator import Coordinator  # noqa: E402
 from ma_client import MAAccount  # noqa: E402
 from panel import ThreadingServer, make_handler  # noqa: E402
 from texts import TEXTS, Translator  # noqa: E402
 from ytm_sync import RedactFilter  # noqa: E402
+
+
+class _FakeProc:
+    def __init__(self, cmd: list[str]) -> None:
+        self.cmd = cmd
+        self.pid = 5150
+        self._exited = False
+
+    def poll(self):
+        return 0 if self._exited else None
+
+    def send_signal(self, sig: int) -> None:
+        self._exited = True
+
+    def wait(self, timeout: float | None = None) -> int:
+        self._exited = True
+        return 0
+
+    def kill(self) -> None:
+        self._exited = True
 
 
 class FakeMA:
@@ -205,28 +229,123 @@ class DanishAndTypeTests(unittest.TestCase):
         with self.assertRaises(BrowserError):
             b.type_text("secret")
 
-        b.login_procs = [mock.Mock(**{"poll.return_value": None})]
-        secret = "p@ss word!\"'æøå"
-        ok_proc = mock.Mock(returncode=0)
-        with mock.patch("browser.subprocess.run", return_value=ok_proc) as run_mock:
-            b.type_text(secret, enter=True)
+        runs: list[tuple[list[str], dict]] = []
 
-        self.assertEqual(run_mock.call_count, 2)
-        type_call, key_call = run_mock.call_args_list
-        self.assertEqual(type_call.args[0], ["xdotool", "type", "--clearmodifiers", "--delay", "15", "--file", "-"])
-        self.assertFalse(any(secret in str(arg) for arg in type_call.args[0]))
-        self.assertEqual(type_call.kwargs["input"], secret.encode("utf-8"))
-        self.assertEqual(type_call.kwargs["env"]["DISPLAY"], ":99")
+        def fake_run(cmd, **kwargs):
+            runs.append((cmd, kwargs))
+            return type("Completed", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
-        self.assertEqual(key_call.args[0], ["xdotool", "key", "--clearmodifiers", "Return"])
-        self.assertEqual(key_call.kwargs["env"]["DISPLAY"], ":99")
+        with tempfile.TemporaryDirectory() as tmp:
+            with (
+                mock.patch.object(browser_mod, "chromium_bin", return_value="/usr/bin/chromium"),
+                mock.patch.object(browser_mod.subprocess, "Popen", side_effect=lambda cmd, **kw: _FakeProc(cmd)),
+                mock.patch.object(browser_mod.time, "sleep"),
+                mock.patch.object(browser_mod.subprocess, "run", side_effect=fake_run),
+            ):
+                b.start_login(tmp)
+                try:
+                    secret = "p@ss word!\"'æøå"
+                    b.type_text(secret, enter=True)
+                    self.assertEqual(
+                        [cmd for cmd, _ in runs],
+                        [
+                            ["xdotool", "type", "--clearmodifiers", "--delay", "15", "--file", "-"],
+                            ["xdotool", "key", "--clearmodifiers", "Return"],
+                        ],
+                    )
+                    type_cmd, type_kw = runs[0]
+                    self.assertFalse(any(secret in str(arg) for arg in type_cmd))
+                    self.assertEqual(type_kw["input"], secret.encode("utf-8"))
+                    self.assertEqual(type_kw["env"]["DISPLAY"], ":99")
+                    self.assertEqual(runs[1][1]["env"]["DISPLAY"], ":99")
 
-        with mock.patch("browser.subprocess.run", return_value=ok_proc) as run_mock:
-            b.type_text("no-enter", enter=False)
-        self.assertEqual(run_mock.call_count, 1)
+                    runs.clear()
+                    b.type_text("no-enter", enter=False)
+                    self.assertEqual(
+                        [cmd for cmd, _ in runs],
+                        [["xdotool", "type", "--clearmodifiers", "--delay", "15", "--file", "-"]],
+                    )
+                    self.assertEqual(runs[0][1]["input"], b"no-enter")
 
-        with self.assertRaises(BrowserError):
-            b.type_text("", enter=False)
+                    with self.assertRaises(BrowserError):
+                        b.type_text("", enter=False)
+                finally:
+                    b.stop_login(verify_http=False)
+
+    def test_index_html_send_text_error_handling(self):
+        with open(os.path.join(APP_DIR, "index.html"), encoding="utf-8") as fh:
+            html = fh.read()
+        self.assertIn("if (!resp.ok)", html)
+        self.assertIn("typeErr:", html)
+
+        node = shutil.which("node")
+        self.assertIsNotNone(node, "node is required to execute index.html sendText behavior test")
+        match = re.search(r"<script>([\s\S]*?)</script>", html)
+        self.assertIsNotNone(match)
+        script_src = match.group(1)
+
+        driver = r"""
+const assert = require('assert');
+const vm = require('vm');
+const els = new Proxy({}, {
+  get(target, prop) {
+    if (!target[prop]) {
+      target[prop] = {
+        id: prop, value: '', type: prop === 't_in' ? 'password' : '',
+        textContent: '', innerHTML: '', placeholder: '', style: {},
+        addEventListener() {}, appendChild() {}, focus() {},
+      };
+    }
+    return target[prop];
+  }
+});
+let nextFetch;
+const ctx = {
+  document: {
+    getElementById: (id) => els[id],
+    createElement: () => ({ value: '', textContent: '', className: '', onclick: null }),
+  },
+  location: { pathname: '/' },
+  setInterval: () => 1,
+  setTimeout: () => 1,
+  encodeURIComponent,
+  fetch: (url) => {
+    if (String(url).includes('api/status')) {
+      return Promise.resolve({ ok: true, json: async () => ({ status: 'login_mode', login_active: true, message: '', accounts: [] }) });
+    }
+    return nextFetch();
+  },
+};
+vm.createContext(ctx);
+vm.runInContext(process.argv[1], ctx);
+
+(async () => {
+  const secret = 'MySecretPass!';
+  // 1. Non-ok HTTP response preserves input and displays localized error without echoing secret
+  els.t_in.value = secret;
+  nextFetch = async () => ({ ok: false, status: 409 });
+  await ctx.sendText(true);
+  assert.strictEqual(els.t_in.value, secret);
+  assert.ok(els.st.textContent.includes('Kunne ikke sende tekst'));
+  assert.ok(els.st.textContent.includes('HTTP 409'));
+  assert.ok(!els.st.textContent.includes(secret));
+
+  // 2. Network error preserves input and shows localized error without echoing secret
+  els.st.textContent = '';
+  nextFetch = async () => { throw new Error('network down'); };
+  await ctx.sendText(false);
+  assert.strictEqual(els.t_in.value, secret);
+  assert.strictEqual(els.st.textContent, 'Kunne ikke sende tekst');
+  assert.ok(!els.st.textContent.includes(secret));
+
+  // 3. HTTP 200 clears input
+  nextFetch = async () => ({ ok: true, status: 200 });
+  await ctx.sendText(true);
+  assert.strictEqual(els.t_in.value, '');
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+        res = subprocess.run([node, "-e", driver, script_src], capture_output=True, text=True, timeout=15)
+        self.assertEqual(res.returncode, 0, msg=res.stderr or res.stdout)
 
     def test_api_type_403_409_400_200_and_no_log_leak(self):
         ctrl = FakeController()

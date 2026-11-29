@@ -222,13 +222,19 @@ class Browser:
         except subprocess.TimeoutExpired as err:
             raise BrowserError("xdotool timed out") from err
 
-    def start_login(self, profile_dir: str, url: str = YTM_URL) -> None:
-        """Start Xvfb + x11vnc + non-CDP Chromium for interactive VNC sign-in."""
-        if self.login_active():
-            return
+    def _acquire_display_lock(self) -> None:
         if not self.lock.acquire(timeout=120):
             raise BrowserError("Browser busy")
-        self._login_owns_lock = True
+
+    def _start_display_session(
+        self,
+        profile_dir: str,
+        url: str,
+        *,
+        with_vnc: bool = False,
+        extra_chrome_flags: tuple[str, ...] = (),
+    ) -> tuple[list[subprocess.Popen], subprocess.Popen]:
+        """Prepare profile_dir and spawn Xvfb (+ optional x11vnc) + non-CDP Chromium on :99."""
         started: list[subprocess.Popen] = []
         chrome: subprocess.Popen | None = None
         try:
@@ -242,47 +248,62 @@ class Browser:
             )
             started.append(xvfb)
             time.sleep(1.5)
-            vnc = subprocess.Popen(
-                [
-                    "x11vnc",
-                    "-display",
-                    LOGIN_DISPLAY,
-                    "-localhost",
-                    "-rfbport",
-                    str(VNC_PORT),
-                    "-forever",
-                    "-shared",
-                    "-nopw",
-                    "-quiet",
-                    "-noxdamage",
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=env,
-            )
-            started.append(vnc)
-            chrome = subprocess.Popen(
-                _as_chrome_user(
+            if with_vnc:
+                vnc = subprocess.Popen(
                     [
-                        chromium_bin(),
-                        *self._base_flags(profile_dir),
-                        "--window-position=0,0",
-                        "--window-size=1280,900",
-                        "--start-maximized",
-                        url,
-                    ]
-                ),
+                        "x11vnc",
+                        "-display",
+                        LOGIN_DISPLAY,
+                        "-localhost",
+                        "-rfbport",
+                        str(VNC_PORT),
+                        "-forever",
+                        "-shared",
+                        "-nopw",
+                        "-quiet",
+                        "-noxdamage",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    env=env,
+                )
+                started.append(vnc)
+            chrome = subprocess.Popen(
+                _as_chrome_user([chromium_bin(), *self._base_flags(profile_dir), *extra_chrome_flags, url]),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 env=env,
             )
             started.append(chrome)
-            self.login_procs = [xvfb, vnc, chrome]
+            return started, chrome
+        except Exception:
+            self._stop_display_session(started, chrome)
+            raise
+
+    @staticmethod
+    def _stop_display_session(procs: list[subprocess.Popen], chrome_proc: subprocess.Popen | None) -> None:
+        """Stop Chromium with SIGINT and helper display processes with SIGTERM."""
+        if procs:
+            _terminate_procs(list(reversed(procs)), chrome_proc)
+
+    def start_login(self, profile_dir: str, url: str = YTM_URL) -> None:
+        """Start Xvfb + x11vnc + non-CDP Chromium for interactive VNC sign-in."""
+        if self.login_active():
+            return
+        self._acquire_display_lock()
+        self._login_owns_lock = True
+        try:
+            procs, _ = self._start_display_session(
+                profile_dir,
+                url,
+                with_vnc=True,
+                extra_chrome_flags=("--window-position=0,0", "--window-size=1280,900", "--start-maximized"),
+            )
+            self.login_procs = procs
             self.login_profile_dir = profile_dir
             self.login_started = time.time()
             log.info("Sign-in mode started for profile %s", os.path.basename(profile_dir))
         except Exception:
-            _terminate_procs(list(reversed(started)), chrome)
             self.login_procs = []
             self.login_profile_dir = None
             if self._login_owns_lock:
@@ -294,8 +315,8 @@ class Browser:
         """Stop VNC Chromium via SIGINT, release :99 lock, and export cookies."""
         prof = self.login_profile_dir
         if self.login_procs:
-            xvfb, vnc, chrome = self.login_procs
-            _terminate_procs([chrome, vnc, xvfb], chrome)
+            chrome = self.login_procs[-1]
+            self._stop_display_session(self.login_procs, chrome)
             self.login_procs = []
             time.sleep(2)
         self.login_profile_dir = None
@@ -365,28 +386,11 @@ class Browser:
         """Launch non-CDP Chromium silently on Xvfb :99, flush via SIGINT, and verify cookies."""
         if self.login_active():
             raise BrowserError("Sign-in mode active – cannot run headless refresh")
-        if not self.lock.acquire(timeout=120):
-            raise BrowserError("Browser busy")
-        started: list[subprocess.Popen] = []
+        self._acquire_display_lock()
+        procs: list[subprocess.Popen] = []
         chrome: subprocess.Popen | None = None
         try:
-            _ensure_profile_dir(profile_dir)
-            _remove_stale_locks(profile_dir)
-            env = dict(os.environ, DISPLAY=LOGIN_DISPLAY)
-            xvfb = subprocess.Popen(
-                ["Xvfb", LOGIN_DISPLAY, "-screen", "0", "1280x900x24", "-nolisten", "tcp"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            started.append(xvfb)
-            time.sleep(1.5)
-            chrome = subprocess.Popen(
-                _as_chrome_user([chromium_bin(), *self._base_flags(profile_dir), YTM_URL]),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=env,
-            )
-            started.append(chrome)
+            procs, chrome = self._start_display_session(profile_dir, YTM_URL)
             log.info(
                 "Headless refresh started for profile %s (%ds)",
                 os.path.basename(profile_dir),
@@ -394,14 +398,14 @@ class Browser:
             )
             if settle_seconds > 0:
                 time.sleep(settle_seconds)
-            _terminate_procs([chrome, xvfb], chrome)
-            started.clear()
+            self._stop_display_session(procs, chrome)
+            procs.clear()
             time.sleep(1)
             self.log_profile(profile_dir, "after headless refresh")
             cookies = _read_yt_cookies(profile_dir)
         finally:
-            if started:
-                _terminate_procs(list(reversed(started)), chrome)
+            if procs:
+                self._stop_display_session(procs, chrome)
             self.lock.release()
         return self._build_cookie_export(profile_dir, cookies, verify_http=True)
 
@@ -409,8 +413,7 @@ class Browser:
         """Read YouTube cookies from profile_dir SQLite without launching Chromium."""
         if self.login_active():
             raise BrowserError("Sign-in mode active – export only after sign-in finishes")
-        if not self.lock.acquire(timeout=120):
-            raise BrowserError("Browser busy")
+        self._acquire_display_lock()
         try:
             cookies = _read_yt_cookies(profile_dir)
         finally:

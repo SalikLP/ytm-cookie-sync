@@ -50,18 +50,21 @@ const I18N = {
        details:'Detaljer', active:'Aktivt login', test:'Testtilstand', noAccts:'Ingen konti fundet',
        confirm:'Indlæs cookies for den valgte konto nu og send dem til Music Assistant?',
        err:'Status ikke tilgængelig: ',
+       typeErr:'Kunne ikke sende tekst',
        pastePh:'Indsæt adgangskode / tekst…', show:'Vis', hide:'Skjul',
        send:'Send', sendEnter:'Send + Enter'},
   en: {login:'Start sign-in', done:'Sign-in finished', check:'Check now', refresh:'Renew now',
        details:'Details', active:'Active login', test:'Test mode', noAccts:'No accounts discovered',
        confirm:'Read cookies for the selected account now and send them to Music Assistant?',
        err:'Status unavailable: ',
+       typeErr:'Could not send text',
        pastePh:'Paste password / text…', show:'Show', hide:'Hide',
        send:'Send', sendEnter:'Send + Enter'},
   de: {login:'Anmeldung starten', done:'Anmeldung abgeschlossen', check:'Jetzt prüfen', refresh:'Jetzt erneuern',
        details:'Details', active:'Aktive Anmeldung', test:'Testmodus', noAccts:'Keine Konten gefunden',
        confirm:'Cookies für das gewählte Konto jetzt übernehmen und an Music Assistant übertragen?',
        err:'Status nicht abrufbar: ',
+       typeErr:'Text konnte nicht gesendet werden',
        pastePh:'Passwort / Text einfügen…', show:'Zeigen', hide:'Verbergen',
        send:'Senden', sendEnter:'Senden + Enter'}
 };
@@ -109,15 +112,19 @@ async function act(a, instanceId){
 async function sendText(enter){
   const text = tIn.value;
   if (!text){ tIn.focus(); return; }
-  tIn.value = '';
   try{
-    await fetch(base + 'api/type', {
+    const resp = await fetch(base + 'api/type', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
       body: JSON.stringify({text, enter: !!enter})
     });
+    if (!resp.ok){
+      document.getElementById('st').textContent = `${L.typeErr} (HTTP ${resp.status})`;
+      return;
+    }
+    tIn.value = '';
   }catch(e){
-    document.getElementById('st').textContent = L.err + e;
+    document.getElementById('st').textContent = L.typeErr;
   }
 }
 function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
