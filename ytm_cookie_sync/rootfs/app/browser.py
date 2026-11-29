@@ -168,6 +168,7 @@ class Browser:
 
     def __init__(self, language: str) -> None:
         self.lock = _DISPLAY_LOCK
+        self._login_owns_lock = False
         self.login_procs: list[subprocess.Popen] = []
         self.login_profile_dir: str | None = None
         self.login_started = 0.0
@@ -227,6 +228,7 @@ class Browser:
             return
         if not self.lock.acquire(timeout=120):
             raise BrowserError("Browser busy")
+        self._login_owns_lock = True
         started: list[subprocess.Popen] = []
         chrome: subprocess.Popen | None = None
         try:
@@ -283,7 +285,8 @@ class Browser:
             _terminate_procs(list(reversed(started)), chrome)
             self.login_procs = []
             self.login_profile_dir = None
-            if self.lock.locked():
+            if self._login_owns_lock:
+                self._login_owns_lock = False
                 self.lock.release()
             raise
 
@@ -296,7 +299,8 @@ class Browser:
             self.login_procs = []
             time.sleep(2)
         self.login_profile_dir = None
-        if self.lock.locked():
+        if self._login_owns_lock:
+            self._login_owns_lock = False
             self.lock.release()
         if prof:
             self.log_profile(prof, "after sign-in mode")
@@ -325,16 +329,7 @@ class Browser:
                 fingerprint="-",
             )
 
-    def export_static(self, profile_dir: str, verify_http: bool = False) -> CookieExport:
-        """Read YouTube cookies from profile_dir SQLite without launching Chromium."""
-        if self.login_active():
-            raise BrowserError("Sign-in mode active – export only after sign-in finishes")
-        if not self.lock.acquire(timeout=120):
-            raise BrowserError("Browser busy")
-        try:
-            cookies = _read_yt_cookies(profile_dir)
-        finally:
-            self.lock.release()
+    def _build_cookie_export(self, profile_dir: str, cookies: list[dict], verify_http: bool) -> CookieExport:
         header = cookiedb.cookie_header(cookies)
         fp = cookiedb.fingerprint(header)
         names = sorted({c["name"] for c in cookies if not c["partitioned"]})
@@ -365,6 +360,62 @@ class Browser:
             complete=complete,
             fingerprint=fp,
         )
+
+    def refresh_headless(self, profile_dir: str, settle_seconds: int = 20) -> CookieExport:
+        """Launch non-CDP Chromium silently on Xvfb :99, flush via SIGINT, and verify cookies."""
+        if self.login_active():
+            raise BrowserError("Sign-in mode active – cannot run headless refresh")
+        if not self.lock.acquire(timeout=120):
+            raise BrowserError("Browser busy")
+        started: list[subprocess.Popen] = []
+        chrome: subprocess.Popen | None = None
+        try:
+            _ensure_profile_dir(profile_dir)
+            _remove_stale_locks(profile_dir)
+            env = dict(os.environ, DISPLAY=LOGIN_DISPLAY)
+            xvfb = subprocess.Popen(
+                ["Xvfb", LOGIN_DISPLAY, "-screen", "0", "1280x900x24", "-nolisten", "tcp"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            started.append(xvfb)
+            time.sleep(1.5)
+            chrome = subprocess.Popen(
+                _as_chrome_user([chromium_bin(), *self._base_flags(profile_dir), YTM_URL]),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=env,
+            )
+            started.append(chrome)
+            log.info(
+                "Headless refresh started for profile %s (%ds)",
+                os.path.basename(profile_dir),
+                settle_seconds,
+            )
+            if settle_seconds > 0:
+                time.sleep(settle_seconds)
+            _terminate_procs([chrome, xvfb], chrome)
+            started.clear()
+            time.sleep(1)
+            self.log_profile(profile_dir, "after headless refresh")
+            cookies = _read_yt_cookies(profile_dir)
+        finally:
+            if started:
+                _terminate_procs(list(reversed(started)), chrome)
+            self.lock.release()
+        return self._build_cookie_export(profile_dir, cookies, verify_http=True)
+
+    def export_static(self, profile_dir: str, verify_http: bool = False) -> CookieExport:
+        """Read YouTube cookies from profile_dir SQLite without launching Chromium."""
+        if self.login_active():
+            raise BrowserError("Sign-in mode active – export only after sign-in finishes")
+        if not self.lock.acquire(timeout=120):
+            raise BrowserError("Browser busy")
+        try:
+            cookies = _read_yt_cookies(profile_dir)
+        finally:
+            self.lock.release()
+        return self._build_cookie_export(profile_dir, cookies, verify_http=verify_http)
 
     @staticmethod
     def peek_signin(profile_dir: str) -> tuple[bool, str]:
